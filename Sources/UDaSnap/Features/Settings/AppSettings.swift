@@ -7,9 +7,15 @@ struct HotkeyConfig: Codable, Equatable {
     var keyCode: UInt32
     var carbonModifiers: UInt32
 
-    /// 贴图键默认值：⌘F1
-    static let pinDefault = HotkeyConfig(
+    /// 立即截图默认值：⌘F1
+    static let immediateDefault = HotkeyConfig(
         keyCode: UInt32(kVK_F1),
+        carbonModifiers: UInt32(cmdKey)
+    )
+
+    /// 立即贴图默认值：⌘F2
+    static let pinDefault = HotkeyConfig(
+        keyCode: UInt32(kVK_F2),
         carbonModifiers: UInt32(cmdKey)
     )
 
@@ -31,15 +37,14 @@ struct HotkeyConfig: Codable, Equatable {
         carbonModifiers: UInt32(cmdKey)
     )
 
-    /// 立即截图默认值：⌘F6
-    static let immediateDefault = HotkeyConfig(
-        keyCode: UInt32(kVK_F6),
-        carbonModifiers: UInt32(cmdKey)
+    /// 固定备用键，不可录制：⌥⇧1 / ⌥⇧2 / ⌥⇧3 / ⌥⇧4 / ⌥⇧5
+    static let immediateBackup = HotkeyConfig(
+        keyCode: UInt32(kVK_ANSI_1),
+        carbonModifiers: UInt32(optionKey | shiftKey)
     )
 
-    /// 固定备用键，不可录制：⌥⇧1 / ⌥⇧3 / ⌥⇧4 / ⌥⇧5 / ⌥⇧6
     static let pinBackup = HotkeyConfig(
-        keyCode: UInt32(kVK_ANSI_1),
+        keyCode: UInt32(kVK_ANSI_2),
         carbonModifiers: UInt32(optionKey | shiftKey)
     )
 
@@ -55,11 +60,6 @@ struct HotkeyConfig: Codable, Equatable {
 
     static let scrollBackup = HotkeyConfig(
         keyCode: UInt32(kVK_ANSI_5),
-        carbonModifiers: UInt32(optionKey | shiftKey)
-    )
-
-    static let immediateBackup = HotkeyConfig(
-        keyCode: UInt32(kVK_ANSI_6),
         carbonModifiers: UInt32(optionKey | shiftKey)
     )
 
@@ -149,6 +149,7 @@ struct AppSettings: Codable, Equatable {
     var scroll: HotkeyConfig
     var immediate: HotkeyConfig
     var forceTap: Bool
+    var shortcutOrderVersion: Int
 
     static let `default` = AppSettings(
         pin: .pinDefault,
@@ -156,12 +157,14 @@ struct AppSettings: Codable, Equatable {
         app: .appDefault,
         scroll: .scrollDefault,
         immediate: .immediateDefault,
-        forceTap: false
+        forceTap: false,
+        shortcutOrderVersion: 2
     )
 
     init(
         pin: HotkeyConfig, fullScreen: HotkeyConfig, app: HotkeyConfig,
-        scroll: HotkeyConfig, immediate: HotkeyConfig, forceTap: Bool
+        scroll: HotkeyConfig, immediate: HotkeyConfig, forceTap: Bool,
+        shortcutOrderVersion: Int = 2
     ) {
         self.pin = pin
         self.fullScreen = fullScreen
@@ -169,6 +172,7 @@ struct AppSettings: Codable, Equatable {
         self.scroll = scroll
         self.immediate = immediate
         self.forceTap = forceTap
+        self.shortcutOrderVersion = shortcutOrderVersion
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -183,6 +187,7 @@ struct AppSettings: Codable, Equatable {
         case immediateKeyCode
         case immediateCarbonModifiers
         case forceTap
+        case shortcutOrderVersion
     }
 
     init(from decoder: Decoder) throws {
@@ -222,6 +227,8 @@ struct AppSettings: Codable, Equatable {
         self.immediate = HotkeyConfig(keyCode: immediateKey, carbonModifiers: immediateMods)
 
         self.forceTap = try c.decodeIfPresent(Bool.self, forKey: .forceTap) ?? false
+        self.shortcutOrderVersion =
+            try c.decodeIfPresent(Int.self, forKey: .shortcutOrderVersion) ?? 1
     }
 
     func encode(to encoder: Encoder) throws {
@@ -237,6 +244,7 @@ struct AppSettings: Codable, Equatable {
         try c.encode(immediate.keyCode, forKey: .immediateKeyCode)
         try c.encode(immediate.carbonModifiers, forKey: .immediateCarbonModifiers)
         try c.encode(forceTap, forKey: .forceTap)
+        try c.encode(shortcutOrderVersion, forKey: .shortcutOrderVersion)
     }
 }
 
@@ -259,6 +267,20 @@ enum SettingsFile {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return stored
         }
+        // 2.0.1 build 13 把主键按菜单顺序重排为 ⌘F1–⌘F5，备用键同步为 ⌥⇧1–⌥⇧5。
+        // 旧配置没有版本字段，首次加载时按新顺序重置一次，避免菜单显示和实际键位错位。
+        if stored.shortcutOrderVersion < 2 {
+            var migrated = stored
+            migrated.immediate = .immediateDefault
+            migrated.pin = .pinDefault
+            migrated.fullScreen = .fullScreenDefault
+            migrated.app = .appDefault
+            migrated.scroll = .scrollDefault
+            migrated.shortcutOrderVersion = 2
+            save(migrated)
+            return migrated
+        }
+
         let hasFullScreen = object["fullScreenKeyCode"] != nil && object["fullScreenCarbonModifiers"] != nil
         if !hasFullScreen {
             var migrated = stored

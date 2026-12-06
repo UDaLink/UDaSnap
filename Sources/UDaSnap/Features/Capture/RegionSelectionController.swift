@@ -417,7 +417,7 @@ final class RegionSelectionController: NSObject {
         onAnnotate?(image, pixelScale, origin, screen, objects)
     }
 
-    /// 和现有“截图并贴图”一致：复制、落盘，再以选区全局原点生成贴图。
+    /// 和现有“立即贴图”一致：复制、落盘，再以选区全局原点生成贴图。
     private func commitPin(image: CGImage, rect: CGRect, screen: NSScreen, displaySize: NSSize? = nil) {
         let clipboardData = ScreenshotStorage.copyToClipboard(image)
         let saved = ScreenshotStorage.savePNG(image)

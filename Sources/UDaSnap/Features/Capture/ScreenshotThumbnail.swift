@@ -307,6 +307,7 @@ private final class ScreenshotThumbnailView: NSView {
     private let image: NSImage
     private var tracking: NSTrackingArea?
     private var hovering = false
+    private var hoveredIcon: ThumbnailIcon?
     private var pressedIcon: ThumbnailIcon?
     private var pressedPoint: NSPoint?
 
@@ -336,10 +337,10 @@ private final class ScreenshotThumbnailView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1)
         guard hovering else { return }
-        drawIcon(.delete, in: deleteRect, symbol: "trash")
-        drawIcon(.close, in: closeRect, symbol: "xmark")
-        drawIcon(.open, in: openRect, symbol: "folder")
-        drawIcon(.pin, in: pinRect, symbol: "pin.fill")
+        drawIcon(in: deleteRect, symbol: "trash", hovered: hoveredIcon == .delete)
+        drawIcon(in: closeRect, symbol: "xmark", hovered: hoveredIcon == .close)
+        drawIcon(in: openRect, symbol: "folder", hovered: hoveredIcon == .open)
+        drawIcon(in: pinRect, symbol: "pin.fill", hovered: hoveredIcon == .pin)
     }
 
     private var deleteRect: NSRect {
@@ -358,11 +359,30 @@ private final class ScreenshotThumbnailView: NSView {
         NSRect(x: iconInset, y: iconInset, width: iconSize, height: iconSize)
     }
 
-    private func drawIcon(_ icon: ThumbnailIcon, in rect: NSRect, symbol: String) {
-        let background = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
-        NSColor.black.withAlphaComponent(0.58).setFill()
+    private func drawIcon(
+        in rect: NSRect,
+        symbol: String,
+        hovered: Bool
+    ) {
+        let background = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
+
+        NSGraphicsContext.saveGraphicsState()
+        if hovered {
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.22)
+            shadow.shadowBlurRadius = 4
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            shadow.set()
+        }
+        NSColor.white.withAlphaComponent(hovered ? 0.98 : 0.78).setFill()
         background.fill()
-        NSColor.white.withAlphaComponent(0.28).setStroke()
+        NSGraphicsContext.restoreGraphicsState()
+
+        if hovered {
+            NSColor.controlAccentColor.withAlphaComponent(0.35).setStroke()
+        } else {
+            NSColor.black.withAlphaComponent(0.07).setStroke()
+        }
         background.lineWidth = 0.5
         background.stroke()
 
@@ -371,7 +391,8 @@ private final class ScreenshotThumbnailView: NSView {
             let base = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(config)
         else { return }
-        let tinted = Self.tinted(base, color: .white)
+        let color = hovered ? NSColor.controlAccentColor : NSColor(calibratedWhite: 0.18, alpha: 0.92)
+        let tinted = Self.tinted(base, color: color)
         let glyphRect = rect.insetBy(dx: 5, dy: 5)
         tinted.draw(in: glyphRect, from: .zero, operation: .sourceOver, fraction: 1)
     }
@@ -400,10 +421,12 @@ private final class ScreenshotThumbnailView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         setHovering(true)
+        updateHoveredIcon(with: event)
     }
 
     override func mouseMoved(with event: NSEvent) {
         if !hovering { setHovering(true) }
+        updateHoveredIcon(with: event)
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -413,8 +436,17 @@ private final class ScreenshotThumbnailView: NSView {
     private func setHovering(_ value: Bool) {
         guard hovering != value else { return }
         hovering = value
+        if !value { hoveredIcon = nil }
         needsDisplay = true
         onHoverChanged?(value)
+    }
+
+    private func updateHoveredIcon(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let next = icon(at: point)
+        guard next != hoveredIcon else { return }
+        hoveredIcon = next
+        needsDisplay = true
     }
 
     private func icon(at point: NSPoint) -> ThumbnailIcon? {

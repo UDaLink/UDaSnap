@@ -102,6 +102,7 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
             let button = ImmediateToolbarButton(
                 symbol: symbol(for: tool),
                 fallbackSymbol: "square",
+                customImage: tool == .arrow ? DartArrow.glyph() : nil,
                 tooltip: "\(name(for: tool))（\(shortcut(for: tool))）")
             button.target = self
             button.action = #selector(toolClicked(_:))
@@ -559,14 +560,21 @@ final class ImmediateToolbarButton: NSButton {    var isActive = false {
     private var hovered = false
     private var tracking: NSTrackingArea?
 
-    init(symbol: String, fallbackSymbol: String = "square", tooltip: String) {
+    init(
+        symbol: String,
+        fallbackSymbol: String = "square",
+        customImage: NSImage? = nil,
+        tooltip: String
+    ) {
         self.tooltipText = tooltip
         super.init(frame: .zero)
         let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
-            .withSymbolConfiguration(configuration)
+        let image =
+            customImage
+            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
+                .withSymbolConfiguration(configuration)
             ?? NSImage(systemSymbolName: fallbackSymbol, accessibilityDescription: tooltip)?
-            .withSymbolConfiguration(configuration)
+                .withSymbolConfiguration(configuration)
         self.image = image
         self.toolTip = tooltip
         setAccessibilityLabel(tooltip)

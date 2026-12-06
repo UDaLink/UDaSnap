@@ -184,39 +184,14 @@ enum AnnotationPainter {
         lineWidth: CGFloat,
         scale: CGFloat
     ) {
-        let dx = end.x - start.x
-        let dy = end.y - start.y
-        let length = hypot(dx, dy)
-        guard length > 1 else { return }
-        let angle = atan2(dy, dx)
-        let headLength = max(10 * scale, lineWidth * 2.4)
-        let headHalfWidth = headLength * 0.42
-        let base = CGPoint(
-            x: end.x - cos(angle) * headLength,
-            y: end.y - sin(angle) * headLength)
-        let perpendicular = CGVector(dx: -sin(angle), dy: cos(angle))
-
-        let shaft = NSBezierPath()
-        shaft.move(to: start)
-        shaft.line(to: base)
-        shaft.lineWidth = lineWidth
-        shaft.lineCapStyle = .round
-        color.setStroke()
-        shaft.stroke()
-
-        let head = NSBezierPath()
-        head.move(to: end)
-        head.line(
-            to: CGPoint(
-                x: base.x + perpendicular.dx * headHalfWidth,
-                y: base.y + perpendicular.dy * headHalfWidth))
-        head.line(
-            to: CGPoint(
-                x: base.x - perpendicular.dx * headHalfWidth,
-                y: base.y - perpendicular.dy * headHalfWidth))
-        head.close()
+        guard let path = DartArrow.path(
+            start: start,
+            end: end,
+            lineWidth: lineWidth,
+            scale: scale)
+        else { return }
         color.setFill()
-        head.fill()
+        path.fill()
     }
 
     private static func drawFreehand(_ points: [CGPoint], color: NSColor, width: CGFloat) {

@@ -107,7 +107,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             y: 104
         )
         addShortcutRow(
-            name: "截图并贴图",
+            name: "立即贴图",
             detail: "框选区域，贴成始终置顶的浮窗",
             recorder: pinRecorder,
             status: pinStatus,
@@ -145,7 +145,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         content.addSubview(forceTapBox)
 
         let forceHint = NSTextField(
-            labelWithString: "强力模式会占用辅助功能权限；滚动截图自动滚动也需要辅助功能授权。裸 F1–F6 会被系统功能键优先处理，建议始终搭配 ⌘ 等修饰键。")
+            labelWithString: "强力模式会占用辅助功能权限；滚动截图自动滚动也需要辅助功能授权。裸 F1–F5 会被系统功能键优先处理，建议始终搭配 ⌘ 等修饰键。")
         forceHint.frame = NSRect(x: 24, y: 636, width: 584, height: 30)
         forceHint.font = .systemFont(ofSize: 10.5)
         forceHint.textColor = .secondaryLabelColor
@@ -480,7 +480,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let settings = manager.settings
         let candidates: [(ShortcutMode, String, HotkeyConfig)] = [
             (.immediate, "立即截图", settings.immediate),
-            (.pin, "截图并贴图", settings.pin),
+            (.pin, "立即贴图", settings.pin),
             (.fullScreen, "全屏截图", settings.fullScreen),
             (.app, "应用窗口截图", settings.app),
             (.scroll, "滚动截图", settings.scroll),
@@ -489,8 +489,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             if config == otherConfig { return "与\(name)键相同" }
         }
 
-        if config == .immediateBackup { return "这是立即截图备用键 ⌥⇧6" }
-        if config == .pinBackup { return "这是截图并贴图备用键 ⌥⇧1" }
+        if config == .immediateBackup { return "这是立即截图备用键 ⌥⇧1" }
+        if config == .pinBackup { return "这是立即贴图备用键 ⌥⇧2" }
         if config == .fullScreenBackup { return "这是全屏截图备用键 ⌥⇧3" }
         if config == .appBackup { return "这是应用窗口截图备用键 ⌥⇧4" }
         if config == .scrollBackup { return "这是滚动截图备用键 ⌥⇧5" }
@@ -500,8 +500,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func render(_ statuses: HotkeyManager.Statuses) {
         let settings = manager?.settings ?? .default
         immediateStatus.stringValue = describe(
-            statuses.immediate, config: settings.immediate, alt: statuses.immediateAlt, altLabel: "⌥⇧6")
-        pinStatus.stringValue = describe(statuses.pin, config: settings.pin, alt: statuses.pinAlt, altLabel: "⌥⇧1")
+            statuses.immediate, config: settings.immediate, alt: statuses.immediateAlt, altLabel: "⌥⇧1")
+        pinStatus.stringValue = describe(statuses.pin, config: settings.pin, alt: statuses.pinAlt, altLabel: "⌥⇧2")
         fullScreenStatus.stringValue = describe(
             statuses.fullScreen, config: settings.fullScreen, alt: statuses.fullScreenAlt, altLabel: "⌥⇧3")
         appStatus.stringValue = describe(statuses.app, config: settings.app, alt: statuses.appAlt, altLabel: "⌥⇧4")

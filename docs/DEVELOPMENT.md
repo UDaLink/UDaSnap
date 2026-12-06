@@ -92,7 +92,7 @@ open dist/UDaSnap.app
 - 菜单栏不再提供“框选截图”和“标注截图”；标注编辑器可从截图缩略图、贴图左下角或立即截图工具栏进入，工具、样式、撤销/重做、文字、裁剪、旋转、翻转、隐私遮挡可用；
 - 框选保存、应用窗口截图、全屏截图保存后出现右下角缩略图，悬浮显示四角操作，点击主体进入标注；
 - 贴图悬浮显示四角操作与右侧外部 OCR / AI / 翻译按钮；
-- 偏好设置快捷键页只有五项，按菜单顺序排列：立即截图、贴图、全屏、应用窗口、滚动；旧 `settings.json` 缺少 `fullScreenKeyCode` 时五键一次性重置，`annotationKeyCode`、`ocrKeyCode`、`saveKeyCode` 等废弃字段被删除；
+- 偏好设置快捷键页只有五项，按菜单顺序排列：立即截图 `⌘F1`、立即贴图 `⌘F2`、全屏 `⌘F3`、应用窗口 `⌘F4`、滚动 `⌘F5`，备用键对应 `⌥⇧1`–`⌥⇧5`；旧 `settings.json` 缺少 `shortcutOrderVersion` 时五键按新顺序一次性重置，`annotationKeyCode`、`ocrKeyCode`、`saveKeyCode` 等废弃字段被删除；
 - “完成”与“贴图”都能复制、保存最终 PNG，并确认 PNG 方向与像素尺寸；
 - 截图保存到 `~/Pictures/UDaSnap/`；
 - 偏好设置三页可打开；

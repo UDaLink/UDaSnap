@@ -3,7 +3,7 @@ import QuartzCore
 import ServiceManagement
 import UDaSnapCore
 
-/// 菜单栏入口：立即截图、截图并贴图、全屏截图、应用窗口截图、滚动截图、截图并翻译、文字提取（OCR）、文字提取-AI分析、偏好设置、目录、自启、权限状态、退出。
+/// 菜单栏入口：立即截图、立即贴图、全屏截图、应用窗口截图、滚动截图、截图并翻译、文字提取（OCR）、文字提取-AI分析、偏好设置、目录、自启、权限状态、退出。
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
 
@@ -21,7 +21,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var onCaptureAI: (() -> Void)?
     /// 截图并翻译（先智能合并换行，再自动翻译，不设快捷键）
     var onCaptureTranslate: (() -> Void)?
-    /// 截图并贴图
+    /// 立即贴图
     var onPinCapture: (() -> Void)?
     var onOpenFolder: (() -> Void)?
     var onOpenSettings: (() -> Void)?
@@ -52,7 +52,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guard let button = statusItem.button else { return }
         button.image = BrandMark.statusImage()
         button.toolTip =
-            "UDaSnap · 立即 \(immediateHotkeyTitle) / 贴图 \(pinHotkeyTitle) / 全屏 \(fullScreenHotkeyTitle) / 应用 \(appHotkeyTitle) / 滚动 \(scrollHotkeyTitle)"
+            "UDaSnap · 立即 \(immediateHotkeyTitle) / 立即贴图 \(pinHotkeyTitle) / 全屏 \(fullScreenHotkeyTitle) / 应用 \(appHotkeyTitle) / 滚动 \(scrollHotkeyTitle)"
         button.wantsLayer = true
     }
 
@@ -63,7 +63,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             title: "立即截图", config: immediateHotkey, action: #selector(captureImmediate))
         menu.addItem(immediate)
 
-        let pin = makeCaptureItem(title: "截图并贴图", config: pinHotkey, action: #selector(capturePin))
+        let pin = makeCaptureItem(title: "立即贴图", config: pinHotkey, action: #selector(capturePin))
         menu.addItem(pin)
 
         let full = makeCaptureItem(
@@ -242,7 +242,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         appHotkey = app
         scrollHotkey = scroll
         statusItem.button?.toolTip =
-            "UDaSnap · 立即 \(immediate.display) / 贴图 \(pin.display) / 全屏 \(fullScreen.display) / 应用 \(app.display) / 滚动 \(scroll.display)"
+            "UDaSnap · 立即 \(immediate.display) / 立即贴图 \(pin.display) / 全屏 \(fullScreen.display) / 应用 \(app.display) / 滚动 \(scroll.display)"
         rebuildMenu()
     }
 

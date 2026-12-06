@@ -182,7 +182,11 @@ final class AnnotationToolbarView: NSView {
         button.imageScaling = .scaleProportionallyDown
         button.contentTintColor = .secondaryLabelColor
         button.toolTip = "\(tool.title)（\(shortcutHint(for: tool))）"
-        if let image = NSImage(systemSymbolName: symbol(for: tool), accessibilityDescription: tool.title) {
+        if tool == .arrow {
+            button.image = DartArrow.glyph()
+        } else if let image = NSImage(
+            systemSymbolName: symbol(for: tool), accessibilityDescription: tool.title)
+        {
             button.image = image
         } else {
             button.title = tool.title
