@@ -12,6 +12,14 @@ enum ImmediateSelectionAction {
     case openEditor
 }
 
+/// 全屏按钮悬浮菜单选出的预设。
+/// - aspect：只改选区比例，导出仍用屏幕原生像素。
+/// - size：改选区比例，并把保存 / 贴图 / 编辑器统一输出到指定像素。
+enum ImmediateCapturePreset {
+    case aspect(width: CGFloat, height: CGFloat)
+    case size(width: CGFloat?, height: CGFloat?)
+}
+
 /// 单行、纯图标的悬浮工具条。
 /// 左侧 10 个标注工具，右侧 6 个动作；颜色/线宽/字号收进样式弹出面板。
 @MainActor
@@ -30,6 +38,7 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
     var onClear: (() -> Void)?
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
+    var onCapturePreset: ((ImmediateCapturePreset) -> Void)?
 
     private(set) var tool: AnnotationTool?
     private(set) var style = AnnotationStyle(color: .annotationRed, lineWidth: 4, fontSize: 18)
@@ -39,7 +48,7 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
         symbol: "paintpalette", fallbackSymbol: "paintbrush", tooltip: "样式（颜色、线宽、字号）")
     private let pinButton = ImmediateToolbarButton(symbol: "pin", tooltip: "贴图")
     private let scrollButton = ImmediateToolbarButton(
-        symbol: "arrow.down.to.line", tooltip: "滚动截图")
+        symbol: "scroll", fallbackSymbol: "doc.plaintext", tooltip: "滚动截图")
     private let fullScreenButton = ImmediateToolbarButton(
         symbol: "arrow.up.left.and.arrow.down.right", tooltip: "全屏截图")
     private let windowButton = ImmediateToolbarButton(
@@ -53,7 +62,13 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
     private let stylePopover = NSPopover()
     private let stylePanel = ImmediateStylePanelController()
+    private let fullScreenPanel = ImmediateFullScreenPanelController()
+    private let fullScreenPanelWindow = ImmediateFullScreenPanel()
+    private var fullScreenHoverWorkItem: DispatchWorkItem?
+    private var fullScreenOutsideMonitor: Any?
     private var separators: [NSView] = []
+    private var tooltipWorkItem: DispatchWorkItem?
+    private var tooltipButton: ImmediateToolbarButton?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -96,6 +111,7 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
         styleButton.target = self
         styleButton.action = #selector(styleClicked)
+        updateStyleIconTint()
         addSubview(styleButton)
 
         let actionButtons: [(ImmediateToolbarButton, ImmediateSelectionAction)] = [
@@ -115,6 +131,8 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
         }
         saveButton.isPrimary = true
         saveButton.frame.size = NSSize(width: 32, height: 30)
+
+        bindHoverTracking()
 
         for _ in 0..<4 {
             let separator = NSView(frame: .zero)
@@ -149,6 +167,19 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
         stylePanel.onUndo = { [weak self] in self?.onUndo?() }
         stylePanel.onRedo = { [weak self] in self?.onRedo?() }
         stylePanel.onClear = { [weak self] in self?.onClear?() }
+
+        fullScreenPanel.loadViewIfNeeded()
+        fullScreenPanelWindow.setContent(fullScreenPanel.view)
+        fullScreenPanel.onAspect = { [weak self] width, height in
+            guard let self else { return }
+            self.closeFullScreenPopover()
+            self.onCapturePreset?(.aspect(width: width, height: height))
+        }
+        fullScreenPanel.onSize = { [weak self] width, height in
+            guard let self else { return }
+            self.closeFullScreenPopover()
+            self.onCapturePreset?(.size(width: width, height: height))
+        }
 
         layoutBar()
     }
@@ -202,6 +233,141 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
         x += 7
     }
 
+    // MARK: 悬停名称
+
+    private func bindHoverTracking() {
+        for button in toolButtons.values {
+            bindHover(button)
+        }
+        for button in [
+            styleButton, pinButton, scrollButton, fullScreenButton,
+            windowButton, editorButton, cancelButton, saveButton,
+        ] {
+            bindHover(button)
+        }
+    }
+
+    private func bindHover(_ button: ImmediateToolbarButton) {
+        button.onHoverChanged = { [weak self, weak button] hovered in
+            guard let self, let button else { return }
+            if hovered {
+                scheduleTooltip(for: button)
+            } else if self.tooltipButton === button {
+                cancelTooltip()
+            }
+            if button === self.fullScreenButton {
+                fullScreenHoverChanged(hovered)
+            }
+        }
+    }
+
+    private func scheduleTooltip(for button: ImmediateToolbarButton) {
+        cancelTooltip()
+        tooltipButton = button
+        let work = DispatchWorkItem { [weak button] in
+            guard let button, button.window != nil else { return }
+            let rect = button.convert(button.bounds, to: nil)
+            let screenRect = button.window?.convertToScreen(rect) ?? .zero
+            let screen = button.window?.screen ?? NSScreen.main
+            if let screen {
+                ImmediateTooltipPanel.shared.show(
+                    text: button.tooltipText, near: screenRect, on: screen)
+            }
+        }
+        tooltipWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+    }
+
+    private func cancelTooltip() {
+        tooltipWorkItem?.cancel()
+        tooltipWorkItem = nil
+        tooltipButton = nil
+        ImmediateTooltipPanel.shared.hide()
+    }
+
+    // MARK: 全屏预设
+
+    var isFullScreenPopoverShown: Bool { fullScreenPanelWindow.isVisible }
+
+    func closeFullScreenPopover(restoreFocus: Bool = true) {
+        fullScreenHoverWorkItem?.cancel()
+        fullScreenHoverWorkItem = nil
+        if let fullScreenOutsideMonitor {
+            NSEvent.removeMonitor(fullScreenOutsideMonitor)
+            self.fullScreenOutsideMonitor = nil
+        }
+        let wasVisible = fullScreenPanelWindow.isVisible
+        fullScreenPanelWindow.orderOut(nil)
+        // 面板里的输入框可能抢走 key window，收起后归还给遮罩；
+        // 只在确实收起过面板时做，避免窗口销毁阶段误激活遮罩。
+        if wasVisible, restoreFocus {
+            window?.makeKey()
+        }
+    }
+
+    func showFullScreenPresetPanel(prefillWidth: CGFloat? = nil, prefillHeight: CGFloat? = nil) {
+        cancelTooltip()
+        if stylePopover.isShown { stylePopover.performClose(nil) }
+        fullScreenPanel.loadViewIfNeeded()
+        fullScreenPanel.prefill(width: prefillWidth, height: prefillHeight)
+
+        guard let window, let screen = window.screen else { return }
+        let anchor = fullScreenButton.convert(fullScreenButton.bounds, to: nil)
+        let anchorOnScreen = window.convertToScreen(anchor)
+        let barOnScreen = window.convertToScreen(convert(bounds, to: nil))
+        fullScreenPanelWindow.show(below: anchorOnScreen, bar: barOnScreen, on: screen)
+        installFullScreenOutsideMonitor()
+    }
+
+    private func installFullScreenOutsideMonitor() {
+        if let fullScreenOutsideMonitor {
+            NSEvent.removeMonitor(fullScreenOutsideMonitor)
+            self.fullScreenOutsideMonitor = nil
+        }
+        fullScreenOutsideMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            guard let self else { return event }
+            if event.window === self.fullScreenPanelWindow {
+                return event
+            }
+            let clickedInsideOverlay = event.window === self.window
+            self.closeFullScreenPopover(restoreFocus: clickedInsideOverlay)
+            // 点在操作条上时放行，让样式/保存等按钮一次点击就生效。
+            if clickedInsideOverlay {
+                let point = self.convert(event.locationInWindow, from: nil)
+                if self.bounds.contains(point) {
+                    return event
+                }
+            }
+            return nil
+        }
+    }
+
+    private func fullScreenHoverChanged(_ hovered: Bool) {
+        fullScreenHoverWorkItem?.cancel()
+        fullScreenHoverWorkItem = nil
+        guard hovered, !fullScreenPanelWindow.isVisible, !stylePopover.isShown else { return }
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self,
+                !self.fullScreenPanelWindow.isVisible,
+                !self.stylePopover.isShown
+            else { return }
+            self.showFullScreenPresetPanel()
+        }
+        fullScreenHoverWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: work)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            cancelTooltip()
+            closeFullScreenPopover(restoreFocus: false)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     // MARK: 状态
 
     func setTool(_ tool: AnnotationTool?) {
@@ -213,7 +379,21 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
     func setStyle(_ style: AnnotationStyle) {
         self.style = style
+        updateStyleIconTint()
         stylePanel.update(style: style, canUndo: stylePanel.canUndo, canRedo: stylePanel.canRedo)
+    }
+
+    private func updateStyleIconTint() {
+        let color = style.color.nsColor
+        styleButton.iconTint = color
+        styleButton.iconContrastBackground = isVeryLight(color)
+    }
+
+    /// 白色 / 近白色图标放在浅色工具栏上会看不见，需要垫一层深色底。
+    private func isVeryLight(_ color: NSColor) -> Bool {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return false }
+        let luminance = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+        return luminance > 0.82
     }
 
     func setUndoAvailability(canUndo: Bool, canRedo: Bool) {
@@ -251,17 +431,23 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
     }
 
     @objc private func styleClicked() {
+        cancelTooltip()
         if stylePopover.isShown {
             stylePopover.performClose(nil)
             return
         }
+        closeFullScreenPopover()
         stylePanel.loadViewIfNeeded()
         stylePanel.update(style: style, canUndo: stylePanel.canUndo, canRedo: stylePanel.canRedo)
         stylePopover.show(relativeTo: styleButton.bounds, of: styleButton, preferredEdge: .maxY)
     }
 
     @objc private func actionClicked(_ sender: ImmediateToolbarButton) {
+        cancelTooltip()
         guard let action = action(for: sender.tag) else { return }
+        if action == .fullScreen {
+            closeFullScreenPopover()
+        }
         onAction?(action)
     }
 
@@ -349,13 +535,22 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
 /// 工具条上的图标按钮。无边框、悬停变蓝、激活保持淡蓝底。
 @MainActor
-final class ImmediateToolbarButton: NSButton {
-    var isActive = false {
+final class ImmediateToolbarButton: NSButton {    var isActive = false {
         didSet { refreshAppearance() }
     }
     var isPrimary = false {
         didSet { refreshAppearance() }
     }
+    /// 给样式按钮用：图标本身始终跟随当前颜色，而不是悬停变蓝。
+    var iconTint: NSColor? {
+        didSet { refreshAppearance() }
+    }
+    /// 近白色图标需要深色底才能看清。
+    var iconContrastBackground = false {
+        didSet { refreshAppearance() }
+    }
+    let tooltipText: String
+    var onHoverChanged: ((Bool) -> Void)?
 
     override var isEnabled: Bool {
         didSet { alphaValue = isEnabled ? 1 : 0.35 }
@@ -365,6 +560,7 @@ final class ImmediateToolbarButton: NSButton {
     private var tracking: NSTrackingArea?
 
     init(symbol: String, fallbackSymbol: String = "square", tooltip: String) {
+        self.tooltipText = tooltip
         super.init(frame: .zero)
         let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
@@ -404,11 +600,13 @@ final class ImmediateToolbarButton: NSButton {
     override func mouseEntered(with event: NSEvent) {
         hovered = true
         refreshAppearance()
+        onHoverChanged?(true)
     }
 
     override func mouseExited(with event: NSEvent) {
         hovered = false
         refreshAppearance()
+        onHoverChanged?(false)
     }
 
     private func refreshAppearance() {
@@ -421,21 +619,313 @@ final class ImmediateToolbarButton: NSButton {
             return
         }
         if isActive {
-            layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.16).cgColor
-            contentTintColor = .systemBlue
+            layer?.backgroundColor = iconContrastBackground
+                ? NSColor.black.withAlphaComponent(0.22).cgColor
+                : NSColor.systemBlue.withAlphaComponent(0.16).cgColor
+            contentTintColor = iconTint ?? .systemBlue
             return
         }
         if hovered {
-            layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.10).cgColor
-            contentTintColor = .systemBlue
+            layer?.backgroundColor = iconContrastBackground
+                ? NSColor.black.withAlphaComponent(0.28).cgColor
+                : NSColor.systemBlue.withAlphaComponent(0.10).cgColor
+            contentTintColor = iconTint ?? .systemBlue
             return
         }
-        layer?.backgroundColor = NSColor.clear.cgColor
-        contentTintColor = NSColor(calibratedWhite: 0.14, alpha: 1)
+        layer?.backgroundColor = iconContrastBackground
+            ? NSColor.black.withAlphaComponent(0.20).cgColor
+            : NSColor.clear.cgColor
+        contentTintColor = iconTint ?? NSColor(calibratedWhite: 0.14, alpha: 1)
     }
 }
 
-/// 样式弹出面板：8 色、3 档线宽、3 档字号，外加撤销/重做/清除。
+/// 遮罩处于 screenSaver 层级，系统原生 tooltip 不会浮到它上面，
+/// 这里用同层级的无交互小面板补一个可控的悬停名称。
+@MainActor
+final class ImmediateTooltipPanel: NSPanel {
+    static let shared = ImmediateTooltipPanel()
+
+    private let label = NSTextField(labelWithString: "")
+
+    private init() {
+        super.init(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false)
+        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        ignoresMouseEvents = true
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        sharingType = .none
+        hidesOnDeactivate = true
+
+        let background = NSView(frame: .zero)
+        background.wantsLayer = true
+        background.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
+        background.layer?.cornerRadius = 5
+        contentView = background
+
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.textColor = .white
+        label.lineBreakMode = .byClipping
+        background.addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(text: String, near anchor: NSRect, on screen: NSScreen) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor.white,
+        ]
+        let textSize = (text as NSString).size(withAttributes: attributes)
+        let width = ceil(textSize.width) + 16
+        let height = ceil(textSize.height) + 10
+        let visible = screen.visibleFrame
+        var x = anchor.midX - width / 2
+        var y = anchor.maxY + 6
+        if y + height > visible.maxY {
+            y = anchor.minY - height - 6
+        }
+        x = min(max(visible.minX + 4, x), visible.maxX - width - 4)
+        y = min(max(visible.minY + 4, y), visible.maxY - height - 4)
+
+        setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+        label.frame = NSRect(x: 8, y: 5, width: width - 16, height: height - 10)
+        label.stringValue = text
+        orderFrontRegardless()
+    }
+
+    func hide() {
+        orderOut(nil)
+    }
+}
+
+/// 全屏按钮的悬浮预设面板窗口。
+/// 遮罩在 screenSaver 层级，普通 NSPopover 收不到按钮点击，这里用同级非激活面板。
+@MainActor
+final class ImmediateFullScreenPanel: NSPanel {
+
+    private let container = NSVisualEffectView()
+    private var content: NSView?
+
+    init() {
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 276),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false)
+        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = true
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+
+        container.material = .popover
+        container.blendingMode = .withinWindow
+        container.state = .active
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 10
+        container.layer?.masksToBounds = true
+        container.layer?.borderWidth = 0.5
+        container.layer?.borderColor = NSColor.black.withAlphaComponent(0.16).cgColor
+        contentView = container
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var canBecomeKey: Bool { true }
+
+    func setContent(_ view: NSView) {
+        content?.removeFromSuperview()
+        view.frame = container.bounds
+        view.autoresizingMask = [.width, .height]
+        container.addSubview(view)
+        content = view
+    }
+
+    func show(below anchor: NSRect, bar: NSRect, on screen: NSScreen) {
+        let size = frame.size
+        let visible = screen.visibleFrame
+        var x = anchor.midX - size.width / 2
+        var y = bar.minY - size.height - 8
+        if y < visible.minY + 6 {
+            y = bar.maxY + 8
+        }
+        x = min(max(visible.minX + 6, x), visible.maxX - size.width - 6)
+        y = min(max(visible.minY + 6, y), visible.maxY - size.height - 6)
+        setFrameOrigin(NSPoint(x: x, y: y))
+        orderFrontRegardless()
+    }
+}
+
+/// 全屏按钮的悬浮预设面板：常用比例、常用尺寸、自定义像素。
+@MainActor
+final class ImmediateFullScreenPanelController: NSViewController {
+
+    var onAspect: ((CGFloat, CGFloat) -> Void)?
+    var onSize: ((CGFloat?, CGFloat?) -> Void)?
+
+    private let ratios: [(CGFloat, CGFloat, String)] = [
+        (1, 1, "1:1"),
+        (4, 3, "4:3"),
+        (3, 4, "3:4"),
+        (16, 9, "16:9"),
+        (9, 16, "9:16"),
+    ]
+    private let sizes: [(Int, Int)] = [
+        (1280, 720), (1920, 1080), (2560, 1440),
+        (3840, 2160), (1080, 1080), (1080, 1920),
+    ]
+    private let widthField = NSTextField()
+    private let heightField = NSTextField()
+
+    override func loadView() {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 276))
+        view = container
+
+        let title = label("全屏尺寸", font: .systemFont(ofSize: 13, weight: .semibold), color: .labelColor)
+        title.frame = NSRect(x: 14, y: 252, width: 160, height: 16)
+        container.addSubview(title)
+
+        let ratioLabel = label("常用比例", font: .systemFont(ofSize: 10, weight: .medium), color: .secondaryLabelColor)
+        ratioLabel.frame = NSRect(x: 14, y: 230, width: 80, height: 14)
+        container.addSubview(ratioLabel)
+
+        for (index, ratio) in ratios.enumerated() {
+            let button = NSButton(title: ratio.2, target: self, action: #selector(ratioClicked(_:)))
+            button.tag = index
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            button.font = .systemFont(ofSize: 10, weight: .medium)
+            button.frame = NSRect(x: 12 + CGFloat(index) * 56, y: 198, width: 52, height: 26)
+            container.addSubview(button)
+        }
+
+        let sizeLabel = label("常用尺寸", font: .systemFont(ofSize: 10, weight: .medium), color: .secondaryLabelColor)
+        sizeLabel.frame = NSRect(x: 14, y: 176, width: 80, height: 14)
+        container.addSubview(sizeLabel)
+
+        for (index, size) in sizes.enumerated() {
+            let button = NSButton(
+                title: "\(size.0)×\(size.1)",
+                target: self,
+                action: #selector(sizeClicked(_:)))
+            button.tag = index
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            button.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+            button.frame = NSRect(
+                x: 12 + CGFloat(index % 2) * 138,
+                y: 146 - CGFloat(index / 2) * 30,
+                width: 132,
+                height: 24)
+            container.addSubview(button)
+        }
+
+        let separator = NSView(frame: NSRect(x: 14, y: 78, width: 272, height: 1))
+        separator.wantsLayer = true
+        separator.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.55).cgColor
+        container.addSubview(separator)
+
+        let customLabel = label("自定义尺寸（px）", font: .systemFont(ofSize: 10, weight: .medium), color: .secondaryLabelColor)
+        customLabel.frame = NSRect(x: 14, y: 58, width: 160, height: 14)
+        container.addSubview(customLabel)
+
+        configureField(widthField, placeholder: "宽")
+        configureField(heightField, placeholder: "高")
+        widthField.frame = NSRect(x: 12, y: 24, width: 78, height: 24)
+        heightField.frame = NSRect(x: 110, y: 24, width: 78, height: 24)
+        container.addSubview(widthField)
+        container.addSubview(heightField)
+
+        let times = label("×", font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+        times.frame = NSRect(x: 94, y: 29, width: 12, height: 14)
+        container.addSubview(times)
+
+        let unit = label("px", font: .systemFont(ofSize: 10), color: .tertiaryLabelColor)
+        unit.frame = NSRect(x: 192, y: 29, width: 18, height: 14)
+        container.addSubview(unit)
+
+        let apply = NSButton(title: "应用", target: self, action: #selector(applyCustom))
+        apply.bezelStyle = .rounded
+        apply.controlSize = .small
+        apply.keyEquivalent = "\r"
+        apply.frame = NSRect(x: 214, y: 24, width: 74, height: 24)
+        container.addSubview(apply)
+
+        let hint = label("留空一项按当前选区比例补齐", font: .systemFont(ofSize: 9), color: .tertiaryLabelColor)
+        hint.frame = NSRect(x: 14, y: 8, width: 260, height: 12)
+        container.addSubview(hint)
+    }
+
+    func prefill(width: CGFloat?, height: CGFloat?) {
+        loadViewIfNeeded()
+        widthField.stringValue = width.map { "\(Int($0.rounded()))" } ?? ""
+        heightField.stringValue = height.map { "\(Int($0.rounded()))" } ?? ""
+    }
+
+    private func configureField(_ field: NSTextField, placeholder: String) {
+        field.placeholderString = placeholder
+        field.alignment = .center
+        field.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        field.controlSize = .small
+        field.target = self
+        field.action = #selector(applyCustom)
+    }
+
+    private func label(_ text: String, font: NSFont, color: NSColor) -> NSTextField {
+        let field = NSTextField(labelWithString: text)
+        field.font = font
+        field.textColor = color
+        field.lineBreakMode = .byClipping
+        return field
+    }
+
+    @objc private func ratioClicked(_ sender: NSButton) {
+        guard ratios.indices.contains(sender.tag) else { return }
+        let ratio = ratios[sender.tag]
+        onAspect?(ratio.0, ratio.1)
+    }
+
+    @objc private func sizeClicked(_ sender: NSButton) {
+        guard sizes.indices.contains(sender.tag) else { return }
+        let size = sizes[sender.tag]
+        onSize?(CGFloat(size.0), CGFloat(size.1))
+    }
+
+    @objc private func applyCustom() {
+        let widthText = widthField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let heightText = heightField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !widthText.isEmpty || !heightText.isEmpty else {
+            NSSound.beep()
+            return
+        }
+
+        let width = Int(widthText)
+        let height = Int(heightText)
+        if (!widthText.isEmpty && width == nil) || (!heightText.isEmpty && height == nil) {
+            NSSound.beep()
+            return
+        }
+        if let width, !(16...16384).contains(width) {
+            NSSound.beep()
+            return
+        }
+        if let height, !(16...16384).contains(height) {
+            NSSound.beep()
+            return
+        }
+        onSize?(width.map(CGFloat.init), height.map(CGFloat.init))
+    }
+}
+
+/// 样式弹出面板：8 色、5 档线宽、6 档字号，外加撤销/重做/清除。
 @MainActor
 final class ImmediateStylePanelController: NSViewController {
 
@@ -459,7 +949,7 @@ final class ImmediateStylePanelController: NSViewController {
     private let clearButton = NSButton(title: "清除全部", target: nil, action: nil)
 
     override func loadView() {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 252, height: 208))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 208))
         view = container
         preferredContentSize = container.frame.size
 

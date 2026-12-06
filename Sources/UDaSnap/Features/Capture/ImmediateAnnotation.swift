@@ -234,6 +234,49 @@ func immediateScaledObject(
     return copy
 }
 
+/// 选区整体换比例时，把对象从旧选区坐标映射到新选区坐标。
+func immediateRemappedObject(
+    _ object: AnnotationObject,
+    from oldSelection: CGRect,
+    to newSelection: CGRect
+) -> AnnotationObject {
+    guard oldSelection.width > 1, oldSelection.height > 1,
+        newSelection.width > 1, newSelection.height > 1
+    else { return object }
+    let sx = newSelection.width / oldSelection.width
+    let sy = newSelection.height / oldSelection.height
+    let uniform = min(sx, sy)
+
+    // 对象坐标是“选区左上角为原点”的局部坐标，换比例时只做缩放，
+    // 不能再叠加新旧选区原点的差值，否则对象会被平移到选区外。
+    var copy = object
+    copy.frame = CGRect(
+        x: object.frame.minX * sx,
+        y: object.frame.minY * sy,
+        width: object.frame.width * sx,
+        height: object.frame.height * sy)
+    copy.style.lineWidth = max(1, object.style.lineWidth * uniform)
+    switch object.kind {
+    case .arrow(let start, let end):
+        copy.kind = .arrow(
+            start: CGPoint(x: start.x * sx, y: start.y * sy),
+            end: CGPoint(x: end.x * sx, y: end.y * sy))
+    case .line(let start, let end):
+        copy.kind = .line(
+            start: CGPoint(x: start.x * sx, y: start.y * sy),
+            end: CGPoint(x: end.x * sx, y: end.y * sy))
+    case .pen(let points):
+        copy.kind = .pen(points.map { CGPoint(x: $0.x * sx, y: $0.y * sy) })
+    case .highlighter(let points):
+        copy.kind = .highlighter(points.map { CGPoint(x: $0.x * sx, y: $0.y * sy) })
+    case .text:
+        copy.style.fontSize = max(8, object.style.fontSize * uniform)
+    default:
+        break
+    }
+    return copy
+}
+
 /// 把 point 坐标的对象转换成原图像素坐标，交给 AnnotationPainter 烘焙。
 func immediatePixelObjects(_ objects: [AnnotationObject], scale: CGFloat) -> [AnnotationObject] {
     objects.map { object in

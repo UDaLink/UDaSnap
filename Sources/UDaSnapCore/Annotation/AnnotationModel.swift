@@ -42,8 +42,8 @@ package struct AnnotationStyle: Equatable, Sendable {
         self.fontSize = fontSize
     }
 
-    package static let lineWidths: [CGFloat] = [2, 4, 7]
-    package static let fontSizes: [CGFloat] = [14, 18, 24]
+    package static let lineWidths: [CGFloat] = [2, 4, 7, 12, 20]
+    package static let fontSizes: [CGFloat] = [12, 14, 18, 24, 36, 48]
 }
 
 package enum AnnotationTool: String, CaseIterable, Sendable {

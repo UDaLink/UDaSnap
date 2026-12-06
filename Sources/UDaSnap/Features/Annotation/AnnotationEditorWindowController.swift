@@ -19,7 +19,7 @@ final class AnnotationEditorWindowController: NSWindowController, NSWindowDelega
     private let canvas: AnnotationCanvasView
     private let toolbar = AnnotationToolbarView()
     private let scrollView = NSScrollView()
-    private let toolbarHeight: CGFloat = 92
+    private let toolbarHeight: CGFloat = 112
     private var localMonitor: Any?
     private var isFinishing = false
     private var didSizeInitialWindow = false

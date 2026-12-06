@@ -19,6 +19,7 @@ final class AnnotationToolbarView: NSView {
     var onDone: (() -> Void)?
 
     private let toolRow = NSStackView()
+    private let styleRow = NSStackView()
     private let actionRow = NSStackView()
     private let toolButtons = NSMutableArray()
     private var toolMap: [NSButton: AnnotationTool] = [:]
@@ -45,7 +46,7 @@ final class AnnotationToolbarView: NSView {
     override var isFlipped: Bool { true }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: 92)
+        NSSize(width: NSView.noIntrinsicMetric, height: 112)
     }
 
     private func build() {
@@ -79,20 +80,25 @@ final class AnnotationToolbarView: NSView {
             colorViews.append(view)
             toolRow.addArrangedSubview(view)
         }
-        toolRow.addArrangedSubview(makeDivider())
+
+        // 线宽 5 档、字号 6 档单独占一行，避免把工具行挤爆。
+        styleRow.orientation = .horizontal
+        styleRow.spacing = 3
+        styleRow.alignment = .centerY
+        styleRow.translatesAutoresizingMaskIntoConstraints = false
 
         for width in AnnotationStyle.lineWidths {
             let button = makeTextButton(title: "\(Int(width))", tag: widthButtons.count)
             button.toolTip = "线宽 \(Int(width)) pt"
             widthButtons.append(button)
-            toolRow.addArrangedSubview(button)
+            styleRow.addArrangedSubview(button)
         }
-        toolRow.addArrangedSubview(makeDivider())
+        styleRow.addArrangedSubview(makeDivider())
         for size in AnnotationStyle.fontSizes {
             let button = makeTextButton(title: "\(Int(size))", tag: fontButtons.count)
             button.toolTip = "字号 \(Int(size)) pt"
             fontButtons.append(button)
-            toolRow.addArrangedSubview(button)
+            styleRow.addArrangedSubview(button)
         }
 
         actionRow.orientation = .horizontal
@@ -145,7 +151,7 @@ final class AnnotationToolbarView: NSView {
         actionRow.addArrangedSubview(pin)
         actionRow.addArrangedSubview(done)
 
-        let rows = NSStackView(views: [toolRow, actionRow])
+        let rows = NSStackView(views: [toolRow, styleRow, actionRow])
         rows.orientation = .vertical
         rows.alignment = .leading
         rows.spacing = 6

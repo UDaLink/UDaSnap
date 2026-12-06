@@ -69,16 +69,17 @@ final class PinWindowController: NSObject {
         savedURL: URL?,
         clipboardData: Data?,
         origin: CGPoint,
-        onScreen screen: NSScreen
+        onScreen screen: NSScreen,
+        displaySize: NSSize? = nil
     ) {
         self.image = image
         self.savedURL = savedURL
         self.clipboardData = clipboardData
         self.sourceScreen = screen
 
-        // 显示尺寸 = 原始像素 / 屏的缩放比；超过屏 80% 时等比缩小显示。
+        // 显示尺寸默认 = 原始像素 / 屏的缩放比；指定 displaySize 时按选区大小显示。
         let scale = screen.backingScaleFactor
-        var size = NSSize(
+        var size = displaySize ?? NSSize(
             width: CGFloat(image.width) / scale,
             height: CGFloat(image.height) / scale)
         let maxW = screen.frame.width * 0.8

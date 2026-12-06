@@ -121,11 +121,12 @@ final class RegionSelectionController: NSObject {
                 hint: hint,
                 showsActionBar: mode == .immediate)
             if mode == .immediate {
-                overlay.selectionView.onImmediateAction = { [weak self] action, rect, annotations in
+                overlay.selectionView.onImmediateAction = { [weak self] action, rect, annotations, outputSize in
                     self?.finishImmediate(
                         action: action,
                         rect: rect,
                         annotations: annotations,
+                        outputSize: outputSize,
                         screen: screen,
                         image: image)
                 }
@@ -296,6 +297,7 @@ final class RegionSelectionController: NSObject {
         action: ImmediateSelectionAction,
         rect: CGRect,
         annotations: [AnnotationObject],
+        outputSize: CGSize?,
         screen: NSScreen,
         image: CGImage
     ) {
@@ -313,24 +315,31 @@ final class RegionSelectionController: NSObject {
         switch action {
         case .openEditor:
             teardown()
-            let pixelScale = CGFloat(cropped.width) / max(rect.width, 1)
+            let editorSize = outputSize ?? CGSize(width: cropped.width, height: cropped.height)
+            let editorImage = resizedImage(cropped, to: editorSize) ?? cropped
+            let pixelScale = CGFloat(editorImage.width) / max(rect.width, 1)
             presentAnnotator(
-                image: cropped,
+                image: editorImage,
                 rect: rect,
                 screen: screen,
                 objects: immediatePixelObjects(annotations, scale: pixelScale))
 
         case .pin:
             teardown()
+            let image = finalImage(
+                baked(annotations, into: cropped, rect: rect), outputSize: outputSize)
             commitPin(
-                image: baked(annotations, into: cropped, rect: rect),
+                image: image,
                 rect: rect,
-                screen: screen)
+                screen: screen,
+                displaySize: rect.size)
 
         case .save:
             teardown()
+            let image = finalImage(
+                baked(annotations, into: cropped, rect: rect), outputSize: outputSize)
             commitSave(
-                image: baked(annotations, into: cropped, rect: rect),
+                image: image,
                 rect: rect,
                 screen: screen)
 
@@ -369,6 +378,32 @@ final class RegionSelectionController: NSObject {
         return AnnotationPainter.render(document) ?? image
     }
 
+    private func finalImage(_ image: CGImage, outputSize: CGSize?) -> CGImage {
+        guard let outputSize else { return image }
+        return resizedImage(image, to: outputSize) ?? image
+    }
+
+    private func resizedImage(_ image: CGImage, to size: CGSize) -> CGImage? {
+        let width = Int(size.width.rounded())
+        let height = Int(size.height.rounded())
+        guard width > 0, height > 0 else { return nil }
+        if width == image.width, height == image.height { return image }
+
+        let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
+    }
+
     private func presentAnnotator(
         image: CGImage,
         rect: CGRect,
@@ -383,7 +418,7 @@ final class RegionSelectionController: NSObject {
     }
 
     /// 和现有“截图并贴图”一致：复制、落盘，再以选区全局原点生成贴图。
-    private func commitPin(image: CGImage, rect: CGRect, screen: NSScreen) {
+    private func commitPin(image: CGImage, rect: CGRect, screen: NSScreen, displaySize: NSSize? = nil) {
         let clipboardData = ScreenshotStorage.copyToClipboard(image)
         let saved = ScreenshotStorage.savePNG(image)
         let globalOrigin = CGPoint(
@@ -394,7 +429,8 @@ final class RegionSelectionController: NSObject {
             savedURL: saved,
             clipboardData: clipboardData,
             origin: globalOrigin,
-            onScreen: screen)
+            onScreen: screen,
+            displaySize: displaySize)
         pinStore.add(pin)
     }
 
@@ -514,7 +550,7 @@ final class SelectionView: NSView {
 
     var onFinish: ((CGRect) -> Void)?
     var onCancel: (() -> Void)?
-    var onImmediateAction: ((ImmediateSelectionAction, CGRect, [AnnotationObject]) -> Void)?
+    var onImmediateAction: ((ImmediateSelectionAction, CGRect, [AnnotationObject], CGSize?) -> Void)?
 
     private enum DragMode: Equatable {
         case newSelection
@@ -538,6 +574,7 @@ final class SelectionView: NSView {
     private var initialPoint: CGPoint = .zero
     private var selection: CGRect = .zero
     private var selectionIsComplete = false
+    private var selectionOutputSize: CGSize?
     private var actionBarInsideSelection = false
     private var mouse: CGPoint = .zero
     private var tracking: NSTrackingArea?
@@ -577,6 +614,9 @@ final class SelectionView: NSView {
             }
             actionBar.onRedo = { [weak self] in
                 self?.redoAnnotation()
+            }
+            actionBar.onCapturePreset = { [weak self] preset in
+                self?.applyCapturePreset(preset)
             }
             actionBar.isHidden = true
             addSubview(actionBar)
@@ -651,9 +691,12 @@ final class SelectionView: NSView {
             ctx.stroke(r)
         }
 
-        // 尺寸用物理像素显示，Retina 上是 point 的 2 倍。
+        // 尺寸用物理像素显示，Retina 上是 point 的 2 倍；有目标像素时追加输出尺寸。
         let scale = CGFloat(image.width) / bounds.width
-        let label = "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
+        var label = "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
+        if let output = selectionOutputSize {
+            label += "  →  \(Int(output.width)) × \(Int(output.height))"
+        }
 
         var origin: CGPoint
         if selectionIsComplete {
@@ -797,6 +840,7 @@ final class SelectionView: NSView {
         case .resize(let handle):
             let oldSelection = initialRect
             let newSelection = resized(initialRect, handle: handle, to: p)
+            selectionOutputSize = nil
             if oldSelection.width > 1, oldSelection.height > 1 {
                 let sx = newSelection.width / oldSelection.width
                 let sy = newSelection.height / oldSelection.height
@@ -923,6 +967,10 @@ final class SelectionView: NSView {
     }
 
     func handleEscape() {
+        if actionBar?.isFullScreenPopoverShown == true {
+            actionBar?.closeFullScreenPopover()
+            return
+        }
         if actionBar?.isStylePopoverShown == true {
             actionBar?.closeStylePopover()
             return
@@ -966,6 +1014,7 @@ final class SelectionView: NSView {
         dragStart = point
         selection = CGRect(origin: point, size: .zero)
         selectionIsComplete = false
+        selectionOutputSize = nil
         actionBarInsideSelection = false
         actionBar?.isHidden = true
         refreshActionBarState()
@@ -975,6 +1024,7 @@ final class SelectionView: NSView {
     private func resetSelection() {
         selection = .zero
         selectionIsComplete = false
+        selectionOutputSize = nil
         dragMode = nil
         dragStart = nil
         actionBarInsideSelection = false
@@ -1013,7 +1063,7 @@ final class SelectionView: NSView {
             annotationModel.selectedID = nil
             needsDisplay = true
         }
-        onImmediateAction?(action, selection, annotationModel.objects)
+        onImmediateAction?(action, selection, annotationModel.objects, selectionOutputSize)
     }
 
     /// 全屏截图：把当前选区扩成整屏，标注按位移迁移，工具条和内容都保留。
@@ -1024,6 +1074,121 @@ final class SelectionView: NSView {
         annotationModel.replaceAll(
             annotationModel.objects.map { $0.translated(by: CGVector(dx: dx, dy: dy)) })
         selection = bounds
+        selectionOutputSize = nil
+        selectionIsComplete = true
+        layoutActionBar()
+        updateCursor(at: mouse)
+        needsDisplay = true
+    }
+
+    // MARK: 全屏预设
+
+    private func applyCapturePreset(_ preset: ImmediateCapturePreset) {
+        guard selectionIsComplete, selection.width > 1, selection.height > 1 else { return }
+        commitTextEditing()
+
+        let aspect: CGFloat
+        let output: CGSize?
+        switch preset {
+        case .aspect(let width, let height):
+            guard width > 0, height > 0 else { return }
+            aspect = width / height
+            output = nil
+        case .size(let width, let height):
+            let currentAspect = selection.width / selection.height
+            if let width, let height, width > 0, height > 0 {
+                aspect = width / height
+                output = CGSize(width: width, height: height)
+            } else if let width, width > 0 {
+                aspect = currentAspect
+                output = CGSize(width: width, height: (width / currentAspect).rounded())
+            } else if let height, height > 0 {
+                aspect = currentAspect
+                output = CGSize(width: (height * currentAspect).rounded(), height: height)
+            } else {
+                NSSound.beep()
+                return
+            }
+        }
+
+        guard let newSelection = aspectFittedRect(aspect: aspect, around: selection) else { return }
+
+        if let output {
+            let nativeScale = CGFloat(image.width) / bounds.width
+            let nativeWidth = newSelection.width * nativeScale
+            let nativeHeight = newSelection.height * nativeScale
+            if output.width > nativeWidth + 0.5 || output.height > nativeHeight + 0.5 {
+                let alert = NSAlert()
+                alert.messageText = "输出尺寸超过屏幕原生像素"
+                alert.informativeText = "\(Int(output.width)) × \(Int(output.height)) 需要放大，画质可能变软。"
+                alert.addButton(withTitle: "继续")
+                alert.addButton(withTitle: "改尺寸")
+                alert.addButton(withTitle: "取消")
+                alert.alertStyle = .warning
+                let alertLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+                alert.window.level = alertLevel
+                alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+                NSApp.activate(ignoringOtherApps: true)
+                // NSAlert.runModal 会把窗口重新 orderFront 到普通层级，
+                // 这里在模态循环启动后再抬到遮罩之上。
+                DispatchQueue.main.async {
+                    alert.window.level = alertLevel
+                    alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+                    alert.window.orderFrontRegardless()
+                    alert.window.makeKey()
+                }
+                let response = alert.runModal()
+                if response == .alertSecondButtonReturn {
+                    window?.makeKey()
+                    actionBar?.showFullScreenPresetPanel(
+                        prefillWidth: output.width,
+                        prefillHeight: output.height)
+                    return
+                }
+                if response == .alertThirdButtonReturn {
+                    window?.makeKey()
+                    return
+                }
+                window?.makeKey()
+            }
+        }
+
+        applySelection(newSelection, outputSize: output)
+    }
+
+    /// 在屏幕内取目标比例的最大区域，尽量保持当前选区中心。
+    private func aspectFittedRect(aspect: CGFloat, around rect: CGRect) -> CGRect? {
+        guard aspect > 0, bounds.width > 0, bounds.height > 0 else { return nil }
+        var width = bounds.width
+        var height = width / aspect
+        if height > bounds.height {
+            height = bounds.height
+            width = height * aspect
+        }
+        guard width >= 4, height >= 4 else { return nil }
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        var x = center.x - width / 2
+        var y = center.y - height / 2
+        x = min(max(0, x), bounds.width - width)
+        y = min(max(0, y), bounds.height - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    private func applySelection(_ newSelection: CGRect, outputSize: CGSize?) {
+        let oldSelection = selection
+        if oldSelection.width > 1, oldSelection.height > 1,
+            abs(oldSelection.width - newSelection.width) > 0.01
+                || abs(oldSelection.height - newSelection.height) > 0.01
+                || abs(oldSelection.minX - newSelection.minX) > 0.01
+                || abs(oldSelection.minY - newSelection.minY) > 0.01
+        {
+            annotationModel.replaceAll(
+                annotationModel.objects.map {
+                    immediateRemappedObject($0, from: oldSelection, to: newSelection)
+                })
+        }
+        selection = newSelection
+        selectionOutputSize = outputSize
         selectionIsComplete = true
         layoutActionBar()
         updateCursor(at: mouse)
