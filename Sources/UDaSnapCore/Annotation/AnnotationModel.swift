@@ -30,16 +30,38 @@ package struct AnnotationColor: Codable, Equatable, Sendable {
     ]
 }
 
+/// 箭头的造型。默认用渐宽实心箭头，和 PixPin 的「箭头填充」一致。
+package enum ArrowStyle: String, CaseIterable, Sendable {
+    case straight
+    case tapered
+    case dimension
+
+    package var title: String {
+        switch self {
+        case .straight: return "直箭头"
+        case .tapered: return "渐宽箭头"
+        case .dimension: return "尺寸标注箭头"
+        }
+    }
+}
+
 package struct AnnotationStyle: Equatable, Sendable {
     package var color: AnnotationColor
     /// 线宽、字号都以屏幕 point 计；导出时再乘截图的像素密度。
     package var lineWidth: CGFloat
     package var fontSize: CGFloat
+    package var arrowStyle: ArrowStyle
 
-    package init(color: AnnotationColor = .annotationRed, lineWidth: CGFloat = 3, fontSize: CGFloat = 18) {
+    package init(
+        color: AnnotationColor = .annotationRed,
+        lineWidth: CGFloat = 3,
+        fontSize: CGFloat = 18,
+        arrowStyle: ArrowStyle = .tapered
+    ) {
         self.color = color
         self.lineWidth = lineWidth
         self.fontSize = fontSize
+        self.arrowStyle = arrowStyle
     }
 
     package static let lineWidths: [CGFloat] = [2, 4, 7, 12, 20]

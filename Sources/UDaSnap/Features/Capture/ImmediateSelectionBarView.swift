@@ -25,7 +25,7 @@ enum ImmediateCapturePreset {
 @MainActor
 final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
-    static let preferredSize = NSSize(width: 618, height: 46)
+    static let preferredSize = NSSize(width: 686, height: 46)
 
     private static let tools: [AnnotationTool] = [
         .rectangle, .ellipse, .arrow, .text, .number,
@@ -46,6 +46,7 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
     private var toolButtons: [AnnotationTool: ImmediateToolbarButton] = [:]
     private let styleButton = ImmediateToolbarButton(
         symbol: "paintpalette", fallbackSymbol: "paintbrush", tooltip: "样式（颜色、线宽、字号）")
+    private let arrowStyleButton = ArrowStyleButton(theme: .immediate)
     private let pinButton = ImmediateToolbarButton(symbol: "pin", tooltip: "贴图")
     private let scrollButton = ImmediateToolbarButton(
         symbol: "scroll", fallbackSymbol: "doc.plaintext", tooltip: "滚动截图")
@@ -102,13 +103,21 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
             let button = ImmediateToolbarButton(
                 symbol: symbol(for: tool),
                 fallbackSymbol: "square",
-                customImage: tool == .arrow ? DartArrow.glyph() : nil,
+                customImage: tool == .arrow ? ArrowShape.glyph() : nil,
                 tooltip: "\(name(for: tool))（\(shortcut(for: tool))）")
             button.target = self
             button.action = #selector(toolClicked(_:))
             toolButtons[tool] = button
             addSubview(button)
         }
+
+        arrowStyleButton.onSelect = { [weak self] style in
+            guard let self else { return }
+            var next = self.style
+            next.arrowStyle = style
+            self.apply(next)
+        }
+        addSubview(arrowStyleButton)
 
         styleButton.target = self
         styleButton.action = #selector(styleClicked)
@@ -202,6 +211,12 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
             guard let button = toolButtons[tool] else { continue }
             button.frame = NSRect(origin: CGPoint(x: x, y: y), size: buttonSize)
             x += buttonSize.width + 3
+            if tool == .arrow {
+                arrowStyleButton.frame = NSRect(
+                    origin: CGPoint(x: x, y: y),
+                    size: NSSize(width: 64, height: 28))
+                x += 64 + 3
+            }
         }
 
         placeSeparator(index: 0, x: &x)
@@ -380,8 +395,16 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
     func setStyle(_ style: AnnotationStyle) {
         self.style = style
+        arrowStyleButton.style = style.arrowStyle
+        updateArrowToolIcon()
         updateStyleIconTint()
         stylePanel.update(style: style, canUndo: stylePanel.canUndo, canRedo: stylePanel.canRedo)
+    }
+
+    private func updateArrowToolIcon() {
+        toolButtons[.arrow]?.image = ArrowShape.glyph(
+            style: style.arrowStyle,
+            size: 15)
     }
 
     private func updateStyleIconTint() {
@@ -418,6 +441,8 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
     private func apply(_ style: AnnotationStyle) {
         self.style = style
+        arrowStyleButton.style = style.arrowStyle
+        updateArrowToolIcon()
         stylePanel.update(style: style, canUndo: stylePanel.canUndo, canRedo: stylePanel.canRedo)
         onStyleChange?(style)
     }

@@ -386,6 +386,7 @@ enum ImmediateAnnotationPainter {
             drawArrow(
                 start: viewPoint(start, in: selection),
                 end: viewPoint(end, in: selection),
+                style: style.arrowStyle,
                 color: color,
                 lineWidth: lineWidth)
 
@@ -469,13 +470,16 @@ enum ImmediateAnnotationPainter {
     private static func drawArrow(
         start: CGPoint,
         end: CGPoint,
+        style: ArrowStyle,
         color: NSColor,
         lineWidth: CGFloat
     ) {
-        guard let path = DartArrow.path(start: start, end: end, lineWidth: lineWidth)
-        else { return }
-        color.setFill()
-        path.fill()
+        ArrowShape.draw(
+            start: start,
+            end: end,
+            style: style,
+            lineWidth: lineWidth,
+            color: color)
     }
 
     private static func drawFreehand(_ points: [CGPoint], color: NSColor, width: CGFloat) {

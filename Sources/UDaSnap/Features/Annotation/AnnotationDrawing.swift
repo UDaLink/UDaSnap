@@ -111,7 +111,13 @@ enum AnnotationPainter {
             path.stroke()
 
         case .arrow(let start, let end):
-            drawArrow(start: start, end: end, color: color, lineWidth: lineWidth, scale: scale)
+            drawArrow(
+                start: start,
+                end: end,
+                style: object.style.arrowStyle,
+                color: color,
+                lineWidth: lineWidth,
+                scale: scale)
 
         case .text(let text):
             guard !text.isEmpty else { break }
@@ -180,18 +186,18 @@ enum AnnotationPainter {
     private static func drawArrow(
         start: CGPoint,
         end: CGPoint,
+        style: ArrowStyle,
         color: NSColor,
         lineWidth: CGFloat,
         scale: CGFloat
     ) {
-        guard let path = DartArrow.path(
+        ArrowShape.draw(
             start: start,
             end: end,
+            style: style,
             lineWidth: lineWidth,
-            scale: scale)
-        else { return }
-        color.setFill()
-        path.fill()
+            scale: scale,
+            color: color)
     }
 
     private static func drawFreehand(_ points: [CGPoint], color: NSColor, width: CGFloat) {

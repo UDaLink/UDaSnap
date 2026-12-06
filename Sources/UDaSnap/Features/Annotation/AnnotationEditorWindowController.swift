@@ -120,6 +120,9 @@ final class AnnotationEditorWindowController: NSWindowController, NSWindowDelega
         toolbar.onFontSizeChange = { [weak self] size in
             self?.applyStyle { $0.fontSize = size }
         }
+        toolbar.onArrowStyleChange = { [weak self] arrowStyle in
+            self?.applyStyle { $0.arrowStyle = arrowStyle }
+        }
         toolbar.onUndo = { [weak self] in self?.canvas.undo() }
         toolbar.onRedo = { [weak self] in self?.canvas.redo() }
         toolbar.onApplyCrop = { [weak self] in
