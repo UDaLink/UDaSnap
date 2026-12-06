@@ -216,7 +216,7 @@ final class AnnotationToolbarView: NSView {
         button.wantsLayer = true
         button.layer?.cornerRadius = 6
         button.translatesAutoresizingMaskIntoConstraints = false
-        let width: CGFloat = tool == .arrow ? 44 : 28
+        let width: CGFloat = 28
         button.widthAnchor.constraint(equalToConstant: width).isActive = true
         button.heightAnchor.constraint(equalToConstant: 28).isActive = true
         toolMap[button] = tool

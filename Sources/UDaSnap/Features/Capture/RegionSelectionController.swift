@@ -1111,11 +1111,17 @@ final class SelectionView: NSView {
             }
         }
 
-        // 全屏预设统一以整屏尺寸取最大区域并居中；当前选区不参与定位。
-        guard let newSelection = aspectFittedRect(
-            aspect: aspect,
-            around: CGRect(origin: .zero, size: bounds.size))
-        else { return }
+        // 常用比例以当前选区短边为基准，长边等比扩展；尺寸预设仍按整屏取最大区域。
+        let newSelection: CGRect?
+        switch preset {
+        case .aspect:
+            newSelection = aspectRectFromSelectionShortEdge(aspect: aspect, selection: selection)
+        case .size:
+            newSelection = aspectFittedRect(
+                aspect: aspect,
+                around: CGRect(origin: .zero, size: bounds.size))
+        }
+        guard let newSelection else { return }
 
         if let output {
             let nativeScale = CGFloat(image.width) / bounds.width
@@ -1158,6 +1164,29 @@ final class SelectionView: NSView {
         }
 
         applySelection(newSelection, outputSize: output)
+    }
+
+    /// 以当前选区短边为基准取目标比例，长边等比扩展，并限制在屏幕内。
+    private func aspectRectFromSelectionShortEdge(aspect: CGFloat, selection: CGRect) -> CGRect? {
+        guard aspect > 0, selection.width > 1, selection.height > 1 else { return nil }
+        let base = min(selection.width, selection.height)
+        var width = base
+        var height = base
+        if aspect >= 1 {
+            width = base * aspect
+        } else {
+            height = base / aspect
+        }
+        let scale = min(1, bounds.width / width, bounds.height / height)
+        width *= scale
+        height *= scale
+        guard width >= 4, height >= 4 else { return nil }
+
+        var x = selection.midX - width / 2
+        var y = selection.midY - height / 2
+        x = min(max(0, x), bounds.width - width)
+        y = min(max(0, y), bounds.height - height)
+        return CGRect(x: x, y: y, width: width, height: height)
     }
 
     /// 在屏幕内取目标比例的最大区域，尽量保持当前选区中心。

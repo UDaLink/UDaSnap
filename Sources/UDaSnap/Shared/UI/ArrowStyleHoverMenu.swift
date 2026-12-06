@@ -2,9 +2,12 @@ import AppKit
 import UDaSnapCore
 
 /// 悬停在箭头工具上 1 秒后出现的三选一箭头形状条。
-/// 只有三个箭头图标，没有底板、没有文字；宽度与箭头按钮一致，三行紧挨。
+/// 只有三个与工具条同尺寸的箭头，带与操作条一致的圆角底色；三行紧挨。
 @MainActor
 final class ArrowStyleHoverMenu: NSObject {
+
+    private static let menuWidth: CGFloat = 44
+    private static let rowHeight: CGFloat = 26
 
     enum Theme {
         case immediate
@@ -154,8 +157,8 @@ final class ArrowStyleHoverMenu: NSObject {
 
         let barRect = barWindow.convertToScreen(bar.convert(bar.bounds, to: nil))
         let anchorRect = barWindow.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        let width = max(1, anchorRect.width)
-        let height: CGFloat = 38 * 3
+        let width = Self.menuWidth
+        let height = Self.rowHeight * 3
         let screen = window.screen ?? barWindow.screen ?? NSScreen.main
         guard let screen else { return }
         let visible = screen.visibleFrame
@@ -239,7 +242,7 @@ final class ArrowStyleHoverWindow: NSWindow {
 
     init(theme: ArrowStyleHoverMenu.Theme) {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 38),
+            contentRect: NSRect(x: 0, y: 0, width: 44, height: 26),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false)
@@ -274,9 +277,9 @@ final class ArrowStyleHoverWindow: NSWindow {
     }
 }
 
-/// 竖向三行选项，三行紧挨；每一行只画一枚箭头。
+/// 竖向三行选项，三行紧挨；每一行只画一枚箭头。底色与操作条一致。
 @MainActor
-final class ArrowStyleOptionsView: NSView {
+final class ArrowStyleOptionsView: NSVisualEffectView {
 
     var onSelect: ((ArrowStyle) -> Void)?
     var selectedStyle: ArrowStyle = .tapered {
@@ -288,9 +291,25 @@ final class ArrowStyleOptionsView: NSView {
     }
 
     private var rows: [ArrowStyleOptionButton] = []
+    private let tint = NSView()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        material = .popover
+        blendingMode = .withinWindow
+        state = .active
+        appearance = NSAppearance(named: .aqua)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.masksToBounds = true
+        layer?.borderWidth = 0.5
+        layer?.borderColor = NSColor.black.withAlphaComponent(0.18).cgColor
+
+        tint.wantsLayer = true
+        tint.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        tint.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tint)
+
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.spacing = 0
@@ -309,6 +328,11 @@ final class ArrowStyleOptionsView: NSView {
         }
 
         NSLayoutConstraint.activate([
+            tint.leadingAnchor.constraint(equalTo: leadingAnchor),
+            tint.trailingAnchor.constraint(equalTo: trailingAnchor),
+            tint.topAnchor.constraint(equalTo: topAnchor),
+            tint.bottomAnchor.constraint(equalTo: bottomAnchor),
+
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
@@ -347,7 +371,7 @@ final class ArrowStyleOptionButton: NSButton {
         refusesFirstResponder = true
         setAccessibilityLabel(style.title)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 38).isActive = true
+        heightAnchor.constraint(equalToConstant: 26).isActive = true
         needsDisplay = true
     }
 
@@ -356,7 +380,7 @@ final class ArrowStyleOptionButton: NSButton {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: 44, height: 38)
+        NSSize(width: 44, height: 26)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -390,13 +414,15 @@ final class ArrowStyleOptionButton: NSButton {
             color = NSColor.labelColor.withAlphaComponent(0.78)
         }
 
-        let arrowWidth = min(max(24, bounds.width - 12), 72)
+        let iconSize: CGFloat = 16
+        let inset = max(1, iconSize * 0.05)
+        let arrowWidth = iconSize - inset * 2
         let midY = bounds.midY
         ArrowShape.draw(
             start: CGPoint(x: bounds.midX - arrowWidth / 2, y: midY),
             end: CGPoint(x: bounds.midX + arrowWidth / 2, y: midY),
             style: arrowStyle,
-            lineWidth: isSelected ? 2.1 : 1.8,
+            lineWidth: max(1, iconSize * 0.105),
             scale: 1,
             color: color)
     }

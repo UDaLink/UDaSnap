@@ -219,7 +219,7 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
         for tool in Self.tools {
             guard let button = toolButtons[tool] else { continue }
-            let width: CGFloat = tool == .arrow ? 44 : buttonSize.width
+            let width = buttonSize.width
             button.frame = NSRect(
                 origin: CGPoint(x: x, y: y),
                 size: NSSize(width: width, height: buttonSize.height))
