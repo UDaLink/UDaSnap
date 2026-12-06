@@ -49,7 +49,7 @@ tccutil reset ScreenCapture com.udalink.udasnap
 
 1. 构建 Universal release（arm64 + x86_64）；
 2. 组装 `.app`；
-3. 写入 `Info.plist`（bundle id `com.udalink.udasnap`，版本 `1.2.0` / `9`）；
+3. 写入 `Info.plist`（bundle id `com.udalink.udasnap`，版本 `2.0.1` / `24`，可用 `VERSION` / `BUILD_NUMBER` 覆盖）；
 4. 复制图标和 `PRIVACY.md`、`TERMS.md` 到 `Contents/Resources/Legal/`；
 5. `codesign` 并验证。
 

@@ -79,9 +79,11 @@ final class PinWindowController: NSObject {
 
         // 显示尺寸默认 = 原始像素 / 屏的缩放比；指定 displaySize 时按选区大小显示。
         let scale = screen.backingScaleFactor
-        var size = displaySize ?? NSSize(
-            width: CGFloat(image.width) / scale,
-            height: CGFloat(image.height) / scale)
+        var size =
+            displaySize
+            ?? NSSize(
+                width: CGFloat(image.width) / scale,
+                height: CGFloat(image.height) / scale)
         let maxW = screen.frame.width * 0.8
         let maxH = screen.frame.height * 0.8
         let shrink = min(1, min(maxW / size.width, maxH / size.height))

@@ -390,14 +390,15 @@ final class RegionSelectionController: NSObject {
         if width == image.width, height == image.height { return image }
 
         let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
-        guard let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        guard
+            let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
@@ -940,13 +941,13 @@ final class SelectionView: NSView {
         }
 
         switch event.keyCode {
-        case 53: // Esc
+        case 53:  // Esc
             handleEscape()
             return
-        case 51, 117: // Delete / Forward Delete
+        case 51, 117:  // Delete / Forward Delete
             deleteSelectedAnnotation()
             return
-        case 36, 76: // Return
+        case 36, 76:  // Return
             handleReturnKey()
             return
         default:
@@ -1306,7 +1307,8 @@ final class SelectionView: NSView {
             let screenMinY = window?.screen?.frame.minY ?? 0
             let visibleMinY = window?.screen?.visibleFrame.minY ?? screenMinY
             let bottomSafe = max(margin, visibleMinY - screenMinY + margin)
-            let y = selection.height > bounds.height * 0.7
+            let y =
+                selection.height > bounds.height * 0.7
                 ? bottomSafe
                 : min(max(bottomSafe, proposedY), max(bottomSafe, bounds.height - size.height - margin))
             origin = CGPoint(x: clampedX, y: y)
@@ -1432,7 +1434,8 @@ final class SelectionView: NSView {
                     x: min(start.x, local.x), y: min(start.y, local.y),
                     width: abs(local.x - start.x), height: abs(local.y - start.y))
             case .arrow, .line:
-                draft.kind = tool == .arrow
+                draft.kind =
+                    tool == .arrow
                     ? .arrow(start: start, end: local)
                     : .line(start: start, end: local)
                 draft.frame = CGRect(

@@ -127,12 +127,13 @@ enum ArrowShape {
         scale: CGFloat = 1,
         color: NSColor
     ) {
-        guard let drawing = drawing(
-            start: start,
-            end: end,
-            style: style,
-            lineWidth: lineWidth,
-            scale: scale)
+        guard
+            let drawing = drawing(
+                start: start,
+                end: end,
+                style: style,
+                lineWidth: lineWidth,
+                scale: scale)
         else { return }
 
         if let fill = drawing.fill {

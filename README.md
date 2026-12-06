@@ -41,7 +41,7 @@ UDaSnap 是一个 macOS 菜单栏截图工具。框选、标注、贴图、滚�
 - **隐私默认本地**：截图、滚动拼接、OCR 默认不联网；只有主动触发 AI 才发送到你配置的接口。
 - **无遥测**：不收集统计、不上报崩溃、不自动检查更新、不投放广告。
 
-三种箭头（自上而下）：渐宽箭头（默认）、直箭头、尺寸标注箭头。
+三种箭头（自上而下）：直箭头、渐宽箭头（默认）、尺寸标注箭头。
 
 ![UDaSnap 箭头形状](docs/images/arrow-styles.png)
 
@@ -85,7 +85,7 @@ SIGN_IDENTITY="Your Codesigning Identity" bash ./build.sh install
 
 ### B. 预编译包
 
-当前 `2.0.1` 的预编译包、截图和 Release 说明会在验收后发布。Release 页面现有的 `UDaSnap-1.2.0-macos-universal-unsigned.zip` 与 `SHA256SUMS.txt` 仍是上一个公开版本。该包是 ad-hoc 签名的 Universal 构建，**未使用 Apple Developer ID 签名、未公证**，`spctl` 会拒绝它，Gatekeeper 可能阻止首次打开。它不是面向普通用户的安全安装路径；需要可信构建时请使用 A 路径，或自行重新签名。
+`2.0.1` 的预编译包与 `SHA256SUMS.txt` 见 [Releases](https://github.com/UDaLink/UDaSnap/releases)。该包是 ad-hoc 签名的 Universal 构建，**未使用 Apple Developer ID 签名、未公证**，`spctl` 会拒绝它，Gatekeeper 可能阻止首次打开。它不是面向普通用户的安全安装路径；需要可信构建时请使用 A 路径，或自行重新签名。之前的 `1.2.0` 包仍保留在 Release 历史中。
 
 ## 隐私
 

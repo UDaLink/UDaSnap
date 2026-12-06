@@ -1,6 +1,13 @@
 # SwiftPM 构建产物
 .build/
+.swiftpm/
 dist/
+
+# Xcode 本地状态与归档
+DerivedData/
+*.xcuserstate
+*.xcarchive
+*.dSYM/
 
 # 本地发布产物：安装包、磁盘镜像、归档
 *.zip

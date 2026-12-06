@@ -570,7 +570,8 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
 /// 工具条上的图标按钮。无边框、悬停变蓝、激活保持淡蓝底。
 @MainActor
-final class ImmediateToolbarButton: NSButton {    var isActive = false {
+final class ImmediateToolbarButton: NSButton {
+    var isActive = false {
         didSet { refreshAppearance() }
     }
     var isPrimary = false {
@@ -610,9 +611,9 @@ final class ImmediateToolbarButton: NSButton {    var isActive = false {
         let image =
             customImage
             ?? NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
-                .withSymbolConfiguration(configuration)
+            .withSymbolConfiguration(configuration)
             ?? NSImage(systemSymbolName: fallbackSymbol, accessibilityDescription: tooltip)?
-                .withSymbolConfiguration(configuration)
+            .withSymbolConfiguration(configuration)
         self.image = image
         self.toolTip = tooltip
         setAccessibilityLabel(tooltip)
@@ -666,7 +667,8 @@ final class ImmediateToolbarButton: NSButton {    var isActive = false {
             return
         }
         if isPrimary {
-            let fill = hovered
+            let fill =
+                hovered
                 ? (NSColor.systemBlue.blended(withFraction: 0.12, of: .white) ?? .systemBlue)
                 : NSColor.systemBlue
             layer?.backgroundColor = fill.cgColor
@@ -674,20 +676,23 @@ final class ImmediateToolbarButton: NSButton {    var isActive = false {
             return
         }
         if isActive {
-            layer?.backgroundColor = iconContrastBackground
+            layer?.backgroundColor =
+                iconContrastBackground
                 ? NSColor.black.withAlphaComponent(0.22).cgColor
                 : NSColor.systemBlue.withAlphaComponent(0.16).cgColor
             contentTintColor = iconTint ?? .systemBlue
             return
         }
         if hovered {
-            layer?.backgroundColor = iconContrastBackground
+            layer?.backgroundColor =
+                iconContrastBackground
                 ? NSColor.black.withAlphaComponent(0.28).cgColor
                 : NSColor.systemBlue.withAlphaComponent(0.10).cgColor
             contentTintColor = iconTint ?? .systemBlue
             return
         }
-        layer?.backgroundColor = iconContrastBackground
+        layer?.backgroundColor =
+            iconContrastBackground
             ? NSColor.black.withAlphaComponent(0.20).cgColor
             : NSColor.clear.cgColor
         contentTintColor = iconTint ?? NSColor(calibratedWhite: 0.14, alpha: 1)
@@ -888,7 +893,8 @@ final class ImmediateFullScreenPanelController: NSViewController {
         separator.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.55).cgColor
         container.addSubview(separator)
 
-        let customLabel = label("自定义尺寸（px）", font: .systemFont(ofSize: 10, weight: .medium), color: .secondaryLabelColor)
+        let customLabel = label(
+            "自定义尺寸（px）", font: .systemFont(ofSize: 10, weight: .medium), color: .secondaryLabelColor)
         customLabel.frame = NSRect(x: 14, y: 58, width: 160, height: 14)
         container.addSubview(customLabel)
 
@@ -1162,7 +1168,8 @@ final class StyleSwatchButton: NSButton {
     private func refresh() {
         layer?.backgroundColor = swatchColor.nsColor.cgColor
         layer?.borderWidth = isChosen ? 2.5 : 1
-        layer?.borderColor = (isChosen
+        layer?.borderColor =
+            (isChosen
             ? NSColor.controlAccentColor
             : NSColor.black.withAlphaComponent(0.20)).cgColor
     }
@@ -1197,11 +1204,13 @@ final class StyleChipButton: NSButton {
     }
 
     private func refresh() {
-        layer?.backgroundColor = (isChosen
+        layer?.backgroundColor =
+            (isChosen
             ? NSColor.controlAccentColor.withAlphaComponent(0.16)
             : NSColor.clear).cgColor
         layer?.borderWidth = isChosen ? 1 : 0.5
-        layer?.borderColor = (isChosen
+        layer?.borderColor =
+            (isChosen
             ? NSColor.controlAccentColor
             : NSColor.black.withAlphaComponent(0.15)).cgColor
     }
