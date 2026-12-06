@@ -8,11 +8,10 @@ enum PreferencesPage {
     case privacy
 }
 
-/// 快捷键页只负责这六套全局快捷键，与 CaptureMode 的截图流程无关。
+/// 快捷键页只负责这五套全局快捷键，与 CaptureMode 的截图流程无关。
 private enum ShortcutMode {
     case immediate
     case pin
-    case save
     case fullScreen
     case app
     case scroll
@@ -39,13 +38,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var currentPage: PreferencesPage = .ai
 
     private let pinRecorder = RecorderView(frame: .zero)
-    private let saveRecorder = RecorderView(frame: .zero)
     private let fullScreenRecorder = RecorderView(frame: .zero)
     private let appRecorder = RecorderView(frame: .zero)
     private let scrollRecorder = RecorderView(frame: .zero)
     private let immediateRecorder = RecorderView(frame: .zero)
     private let pinStatus = NSTextField(labelWithString: "")
-    private let saveStatus = NSTextField(labelWithString: "")
     private let fullScreenStatus = NSTextField(labelWithString: "")
     private let appStatus = NSTextField(labelWithString: "")
     private let scrollStatus = NSTextField(labelWithString: "")
@@ -115,15 +112,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             recorder: pinRecorder,
             status: pinStatus,
             mode: .pin,
-            y: 194
-        )
-        addShortcutRow(
-            name: "框选截图",
-            detail: "框选区域，复制并保存原图，不贴图",
-            recorder: saveRecorder,
-            status: saveStatus,
-            mode: .save,
-            y: 284
+            y: 204
         )
         addShortcutRow(
             name: "全屏截图",
@@ -131,7 +120,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             recorder: fullScreenRecorder,
             status: fullScreenStatus,
             mode: .fullScreen,
-            y: 374
+            y: 304
         )
         addShortcutRow(
             name: "应用窗口截图",
@@ -139,7 +128,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             recorder: appRecorder,
             status: appStatus,
             mode: .app,
-            y: 464
+            y: 404
         )
         addShortcutRow(
             name: "滚动截图",
@@ -147,24 +136,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             recorder: scrollRecorder,
             status: scrollStatus,
             mode: .scroll,
-            y: 554
+            y: 504
         )
 
-        forceTapBox.frame = NSRect(x: 24, y: 660, width: 584, height: 20)
+        forceTapBox.frame = NSRect(x: 24, y: 610, width: 584, height: 20)
         forceTapBox.target = self
         forceTapBox.action = #selector(toggleForceTap)
         content.addSubview(forceTapBox)
 
         let forceHint = NSTextField(
             labelWithString: "强力模式会占用辅助功能权限；滚动截图自动滚动也需要辅助功能授权。裸 F1–F6 会被系统功能键优先处理，建议始终搭配 ⌘ 等修饰键。")
-        forceHint.frame = NSRect(x: 24, y: 686, width: 584, height: 30)
+        forceHint.frame = NSRect(x: 24, y: 636, width: 584, height: 30)
         forceHint.font = .systemFont(ofSize: 10.5)
         forceHint.textColor = .secondaryLabelColor
         forceHint.lineBreakMode = .byWordWrapping
         forceHint.maximumNumberOfLines = 2
         content.addSubview(forceHint)
 
-        axButton.frame = NSRect(x: 24, y: 724, width: 150, height: 30)
+        axButton.frame = NSRect(x: 24, y: 674, width: 150, height: 30)
         axButton.bezelStyle = .rounded
         axButton.target = self
         axButton.action = #selector(openAX)
@@ -267,7 +256,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         sidebar.addSubview(privacyPageButton)
 
         let hint = NSTextField(
-            wrappingLabelWithString: "AI 设置用于配置大模型接口、提示词和隐私告知；快捷键页用于录制六种截图按键；隐私与数据页用于查看权限、数据位置、删除数据和撤回同意。"
+            wrappingLabelWithString: "AI 设置用于配置大模型接口、提示词和隐私告知；快捷键页用于录制五种截图按键；隐私与数据页用于查看权限、数据位置、删除数据和撤回同意。"
         )
         hint.font = .systemFont(ofSize: 10)
         hint.textColor = .secondaryLabelColor
@@ -373,7 +362,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         manager.onStatusChange = { [weak self] statuses in self?.render(statuses) }
 
         pinRecorder.config = manager.settings.pin
-        saveRecorder.config = manager.settings.save
         fullScreenRecorder.config = manager.settings.fullScreen
         appRecorder.config = manager.settings.app
         scrollRecorder.config = manager.settings.scroll
@@ -450,8 +438,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             settings.immediate = config
         case .pin:
             settings.pin = config
-        case .save:
-            settings.save = config
         case .fullScreen:
             settings.fullScreen = config
         case .app:
@@ -463,7 +449,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         immediateRecorder.config = settings.immediate
         pinRecorder.config = settings.pin
-        saveRecorder.config = settings.save
         fullScreenRecorder.config = settings.fullScreen
         appRecorder.config = settings.app
         scrollRecorder.config = settings.scroll
@@ -474,7 +459,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         switch mode {
         case .immediate: return immediateRecorder
         case .pin: return pinRecorder
-        case .save: return saveRecorder
         case .fullScreen: return fullScreenRecorder
         case .app: return appRecorder
         case .scroll: return scrollRecorder
@@ -485,7 +469,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         switch mode {
         case .immediate: return settings.immediate
         case .pin: return settings.pin
-        case .save: return settings.save
         case .fullScreen: return settings.fullScreen
         case .app: return settings.app
         case .scroll: return settings.scroll
@@ -498,7 +481,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let candidates: [(ShortcutMode, String, HotkeyConfig)] = [
             (.immediate, "立即截图", settings.immediate),
             (.pin, "截图并贴图", settings.pin),
-            (.save, "框选截图", settings.save),
             (.fullScreen, "全屏截图", settings.fullScreen),
             (.app, "应用窗口截图", settings.app),
             (.scroll, "滚动截图", settings.scroll),
@@ -509,7 +491,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         if config == .immediateBackup { return "这是立即截图备用键 ⌥⇧6" }
         if config == .pinBackup { return "这是截图并贴图备用键 ⌥⇧1" }
-        if config == .saveBackup { return "这是框选截图备用键 ⌥⇧2" }
         if config == .fullScreenBackup { return "这是全屏截图备用键 ⌥⇧3" }
         if config == .appBackup { return "这是应用窗口截图备用键 ⌥⇧4" }
         if config == .scrollBackup { return "这是滚动截图备用键 ⌥⇧5" }
@@ -521,7 +502,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         immediateStatus.stringValue = describe(
             statuses.immediate, config: settings.immediate, alt: statuses.immediateAlt, altLabel: "⌥⇧6")
         pinStatus.stringValue = describe(statuses.pin, config: settings.pin, alt: statuses.pinAlt, altLabel: "⌥⇧1")
-        saveStatus.stringValue = describe(statuses.save, config: settings.save, alt: statuses.saveAlt, altLabel: "⌥⇧2")
         fullScreenStatus.stringValue = describe(
             statuses.fullScreen, config: settings.fullScreen, alt: statuses.fullScreenAlt, altLabel: "⌥⇧3")
         appStatus.stringValue = describe(statuses.app, config: settings.app, alt: statuses.appAlt, altLabel: "⌥⇧4")
@@ -567,14 +547,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         var settings = manager.settings
         settings.immediate = .immediateDefault
         settings.pin = .pinDefault
-        settings.save = .saveDefault
         settings.fullScreen = .fullScreenDefault
         settings.app = .appDefault
         settings.scroll = .scrollDefault
         manager.update(settings)
         immediateRecorder.config = settings.immediate
         pinRecorder.config = settings.pin
-        saveRecorder.config = settings.save
         fullScreenRecorder.config = settings.fullScreen
         appRecorder.config = settings.app
         scrollRecorder.config = settings.scroll

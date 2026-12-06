@@ -76,13 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             translate: { [weak self] pin in self?.presentAI(for: pin, autoTranslate: true) }
         )
 
-        menuBar.onAnnotateRegion = { selection.begin(mode: .annotate) }
-        menuBar.onAnnotateWindow = { selection.begin(mode: .annotateWindow) }
-        menuBar.onAnnotateFullScreen = { [weak self] screen in
-            self?.captureFullScreen(on: screen, menuBar: nil, annotate: true)
-        }
         menuBar.onImmediateCapture = { selection.begin(mode: .immediate) }
-        menuBar.onCapture = { selection.begin(mode: .save) }
         menuBar.onCaptureFullScreen = { [weak self, weak menuBar] screen in
             self?.captureFullScreen(on: screen, menuBar: menuBar)
         }
@@ -99,7 +93,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.hotkey = hotkey
         hotkey.onFirePin = { selection.begin(mode: .pin) }
         hotkey.onFireImmediate = { selection.begin(mode: .immediate) }
-        hotkey.onFireSave = { selection.begin(mode: .save) }
         hotkey.onFireFullScreen = { [weak self, weak menuBar] in
             guard let self else { return }
             let mouse = NSEvent.mouseLocation
@@ -111,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 配置一变就刷新菜单，录制期间（热键暂停注册）也一样，菜单显示的始终是最新键位。
         hotkey.onSettingsChange = { [weak menuBar] settings in
             menuBar?.updateHotkeys(
-                immediate: settings.immediate, pin: settings.pin, save: settings.save,
+                immediate: settings.immediate, pin: settings.pin,
                 fullScreen: settings.fullScreen, app: settings.app, scroll: settings.scroll)
         }
         menuBar.onOpenSettings = { [weak self] in
@@ -133,7 +126,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.updateHotkeys(
             immediate: hotkey.settings.immediate,
             pin: hotkey.settings.pin,
-            save: hotkey.settings.save,
             fullScreen: hotkey.settings.fullScreen,
             app: hotkey.settings.app,
             scroll: hotkey.settings.scroll
@@ -372,7 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 立即截取整块屏幕（含菜单栏与 Dock），复制并保存，不贴图。
-    private func captureFullScreen(on screen: NSScreen, menuBar: MenuBarController?, annotate: Bool = false) {
+    private func captureFullScreen(on screen: NSScreen, menuBar: MenuBarController?) {
         guard AppEnvironment.shared.compliance.isAccepted else {
             presentOnboarding()
             return
@@ -384,7 +376,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // 菜单项点击后菜单还在收起；等它完全消失再截，避免把菜单本身截进去。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self, weak menuBar] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak menuBar] in
             ScreenshotThumbnailCenter.shared.hideForCapture()
             let image = CaptureService.capture(screen: screen)
             ScreenshotThumbnailCenter.shared.restoreAfterCapture()
@@ -396,15 +388,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     at: NSEvent.mouseLocation,
                     success: false
                 )
-                return
-            }
-
-            if annotate {
-                self?.annotationCoordinator?.present(
-                    image: image,
-                    contentScale: screen.backingScaleFactor,
-                    screen: screen,
-                    pinOrigin: NSEvent.mouseLocation)
                 return
             }
 

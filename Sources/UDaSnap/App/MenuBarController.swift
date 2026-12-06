@@ -3,14 +3,12 @@ import QuartzCore
 import ServiceManagement
 import UDaSnapCore
 
-/// 菜单栏入口：立即截图、截图并贴图、框选截图、全屏截图、应用窗口截图、滚动截图、截图并翻译、文字提取（OCR）、文字提取-AI分析、偏好设置、目录、自启、权限状态、退出。
+/// 菜单栏入口：立即截图、截图并贴图、全屏截图、应用窗口截图、滚动截图、截图并翻译、文字提取（OCR）、文字提取-AI分析、偏好设置、目录、自启、权限状态、退出。
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
 
     /// 立即截图（框选后保留选区，标注 / 贴图 / 取消）
     var onImmediateCapture: (() -> Void)?
-    /// 框选截图（只保存，不贴图）
-    var onCapture: (() -> Void)?
     /// 全屏截图（截鼠标所在屏，只保存，不贴图）
     var onCaptureFullScreen: ((NSScreen) -> Void)?
     /// 应用窗口截图（只保存，不贴图）
@@ -25,24 +23,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var onCaptureTranslate: (() -> Void)?
     /// 截图并贴图
     var onPinCapture: (() -> Void)?
-    /// 标注截图：框选区域
-    var onAnnotateRegion: (() -> Void)?
-    /// 标注截图：应用窗口
-    var onAnnotateWindow: (() -> Void)?
-    /// 标注截图：全屏
-    var onAnnotateFullScreen: ((NSScreen) -> Void)?
     var onOpenFolder: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onQuit: (() -> Void)?
 
     private var pinHotkey: HotkeyConfig = .pinDefault
-    private var saveHotkey: HotkeyConfig = .saveDefault
     private var fullScreenHotkey: HotkeyConfig = .fullScreenDefault
     private var appHotkey: HotkeyConfig = .appDefault
     private var scrollHotkey: HotkeyConfig = .scrollDefault
     private var immediateHotkey: HotkeyConfig = .immediateDefault
     private var pinHotkeyTitle: String { pinHotkey.display }
-    private var saveHotkeyTitle: String { saveHotkey.display }
     private var fullScreenHotkeyTitle: String { fullScreenHotkey.display }
     private var appHotkeyTitle: String { appHotkey.display }
     private var scrollHotkeyTitle: String { scrollHotkey.display }
@@ -62,7 +52,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guard let button = statusItem.button else { return }
         button.image = BrandMark.statusImage()
         button.toolTip =
-            "UDaSnap · 立即 \(immediateHotkeyTitle) / 贴图 \(pinHotkeyTitle) / 截图 \(saveHotkeyTitle) / 全屏 \(fullScreenHotkeyTitle) / 应用 \(appHotkeyTitle) / 滚动 \(scrollHotkeyTitle)"
+            "UDaSnap · 立即 \(immediateHotkeyTitle) / 贴图 \(pinHotkeyTitle) / 全屏 \(fullScreenHotkeyTitle) / 应用 \(appHotkeyTitle) / 滚动 \(scrollHotkeyTitle)"
         button.wantsLayer = true
     }
 
@@ -75,9 +65,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         let pin = makeCaptureItem(title: "截图并贴图", config: pinHotkey, action: #selector(capturePin))
         menu.addItem(pin)
-
-        let save = makeCaptureItem(title: "框选截图", config: saveHotkey, action: #selector(captureNow))
-        menu.addItem(save)
 
         let full = makeCaptureItem(
             title: "全屏截图", config: fullScreenHotkey, action: #selector(captureFullScreen))
@@ -100,23 +87,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let ai = NSMenuItem(title: "文字提取-AI分析", action: #selector(captureAI), keyEquivalent: "")
         ai.target = self
         menu.addItem(ai)
-
-        let annotateItem = NSMenuItem(title: "标注截图", action: nil, keyEquivalent: "")
-        let annotateMenu = NSMenu(title: "标注截图")
-        let annotateRegion = NSMenuItem(
-            title: "框选标注", action: #selector(annotateRegion), keyEquivalent: "")
-        annotateRegion.target = self
-        annotateMenu.addItem(annotateRegion)
-        let annotateWindow = NSMenuItem(
-            title: "窗口标注", action: #selector(annotateWindow), keyEquivalent: "")
-        annotateWindow.target = self
-        annotateMenu.addItem(annotateWindow)
-        let annotateFullScreen = NSMenuItem(
-            title: "全屏标注", action: #selector(annotateFullScreen), keyEquivalent: "")
-        annotateFullScreen.target = self
-        annotateMenu.addItem(annotateFullScreen)
-        annotateItem.submenu = annotateMenu
-        menu.addItem(annotateItem)
 
         menu.addItem(.separator())
 
@@ -223,28 +193,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         layer.add(animation, forKey: "udasnap.flash")
     }
 
-    @objc private func captureNow() {
-        onCapture?()
-        // 截图会话结束后刷新权限显示。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            self?.refreshPermissionState()
-        }
-    }
-
-    @objc private func annotateRegion() {
-        onAnnotateRegion?()
-    }
-
-    @objc private func annotateWindow() {
-        onAnnotateWindow?()
-    }
-
-    @objc private func annotateFullScreen() {
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) else { return }
-        onAnnotateFullScreen?(screen)
-    }
-
     @objc private func captureImmediate() {
         onImmediateCapture?()
     }
@@ -285,17 +233,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     /// 快捷键变更后更新菜单、提示文案与工具提示。
     func updateHotkeys(
-        immediate: HotkeyConfig, pin: HotkeyConfig, save: HotkeyConfig,
+        immediate: HotkeyConfig, pin: HotkeyConfig,
         fullScreen: HotkeyConfig, app: HotkeyConfig, scroll: HotkeyConfig
     ) {
         immediateHotkey = immediate
         pinHotkey = pin
-        saveHotkey = save
         fullScreenHotkey = fullScreen
         appHotkey = app
         scrollHotkey = scroll
         statusItem.button?.toolTip =
-            "UDaSnap · 立即 \(immediate.display) / 贴图 \(pin.display) / 截图 \(save.display) / 全屏 \(fullScreen.display) / 应用 \(app.display) / 滚动 \(scroll.display)"
+            "UDaSnap · 立即 \(immediate.display) / 贴图 \(pin.display) / 全屏 \(fullScreen.display) / 应用 \(app.display) / 滚动 \(scroll.display)"
         rebuildMenu()
     }
 

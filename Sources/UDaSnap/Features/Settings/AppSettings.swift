@@ -13,12 +13,6 @@ struct HotkeyConfig: Codable, Equatable {
         carbonModifiers: UInt32(cmdKey)
     )
 
-    /// 框选截图默认值：⌘F2（只保存，不贴图）
-    static let saveDefault = HotkeyConfig(
-        keyCode: UInt32(kVK_F2),
-        carbonModifiers: UInt32(cmdKey)
-    )
-
     /// 全屏截图默认值：⌘F3
     static let fullScreenDefault = HotkeyConfig(
         keyCode: UInt32(kVK_F3),
@@ -43,14 +37,9 @@ struct HotkeyConfig: Codable, Equatable {
         carbonModifiers: UInt32(cmdKey)
     )
 
-    /// 固定备用键，不可录制：⌥⇧1 / ⌥⇧2 / ⌥⇧3 / ⌥⇧4 / ⌥⇧5 / ⌥⇧6
+    /// 固定备用键，不可录制：⌥⇧1 / ⌥⇧3 / ⌥⇧4 / ⌥⇧5 / ⌥⇧6
     static let pinBackup = HotkeyConfig(
         keyCode: UInt32(kVK_ANSI_1),
-        carbonModifiers: UInt32(optionKey | shiftKey)
-    )
-
-    static let saveBackup = HotkeyConfig(
-        keyCode: UInt32(kVK_ANSI_2),
         carbonModifiers: UInt32(optionKey | shiftKey)
     )
 
@@ -151,11 +140,10 @@ struct HotkeyConfig: Codable, Equatable {
 }
 
 /// App 配置。贴图键沿用历史字段 `keyCode` / `carbonModifiers`；
-/// 框选、全屏、应用窗口、滚动截图各有自己的字段。旧配置没有
+/// 全屏、应用窗口、滚动截图各有自己的字段。旧配置没有
 /// `fullScreenKeyCode` 时，视为升级前的配置，一次性重置为最新默认键位。
 struct AppSettings: Codable, Equatable {
     var pin: HotkeyConfig
-    var save: HotkeyConfig
     var fullScreen: HotkeyConfig
     var app: HotkeyConfig
     var scroll: HotkeyConfig
@@ -164,7 +152,6 @@ struct AppSettings: Codable, Equatable {
 
     static let `default` = AppSettings(
         pin: .pinDefault,
-        save: .saveDefault,
         fullScreen: .fullScreenDefault,
         app: .appDefault,
         scroll: .scrollDefault,
@@ -173,11 +160,10 @@ struct AppSettings: Codable, Equatable {
     )
 
     init(
-        pin: HotkeyConfig, save: HotkeyConfig, fullScreen: HotkeyConfig, app: HotkeyConfig,
+        pin: HotkeyConfig, fullScreen: HotkeyConfig, app: HotkeyConfig,
         scroll: HotkeyConfig, immediate: HotkeyConfig, forceTap: Bool
     ) {
         self.pin = pin
-        self.save = save
         self.fullScreen = fullScreen
         self.app = app
         self.scroll = scroll
@@ -188,8 +174,6 @@ struct AppSettings: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case keyCode
         case carbonModifiers
-        case saveKeyCode
-        case saveCarbonModifiers
         case fullScreenKeyCode
         case fullScreenCarbonModifiers
         case appKeyCode
@@ -209,11 +193,6 @@ struct AppSettings: Codable, Equatable {
         let pinMods =
             try c.decodeIfPresent(UInt32.self, forKey: .carbonModifiers) ?? HotkeyConfig.pinDefault.carbonModifiers
         self.pin = HotkeyConfig(keyCode: pinKey, carbonModifiers: pinMods)
-
-        let saveKey = try c.decodeIfPresent(UInt32.self, forKey: .saveKeyCode) ?? HotkeyConfig.saveDefault.keyCode
-        let saveMods =
-            try c.decodeIfPresent(UInt32.self, forKey: .saveCarbonModifiers) ?? HotkeyConfig.saveDefault.carbonModifiers
-        self.save = HotkeyConfig(keyCode: saveKey, carbonModifiers: saveMods)
 
         let fullScreenKey =
             try c.decodeIfPresent(UInt32.self, forKey: .fullScreenKeyCode)
@@ -249,8 +228,6 @@ struct AppSettings: Codable, Equatable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(pin.keyCode, forKey: .keyCode)
         try c.encode(pin.carbonModifiers, forKey: .carbonModifiers)
-        try c.encode(save.keyCode, forKey: .saveKeyCode)
-        try c.encode(save.carbonModifiers, forKey: .saveCarbonModifiers)
         try c.encode(fullScreen.keyCode, forKey: .fullScreenKeyCode)
         try c.encode(fullScreen.carbonModifiers, forKey: .fullScreenCarbonModifiers)
         try c.encode(app.keyCode, forKey: .appKeyCode)
@@ -286,7 +263,6 @@ enum SettingsFile {
         if !hasFullScreen {
             var migrated = stored
             migrated.pin = .pinDefault
-            migrated.save = .saveDefault
             migrated.fullScreen = .fullScreenDefault
             migrated.app = .appDefault
             migrated.scroll = .scrollDefault
@@ -301,7 +277,10 @@ enum SettingsFile {
             let removedAnnotationModifiers = cleanObject.removeValue(forKey: "annotationCarbonModifiers") != nil
             let removedOCRKey = cleanObject.removeValue(forKey: "ocrKeyCode") != nil
             let removedOCRModifiers = cleanObject.removeValue(forKey: "ocrCarbonModifiers") != nil
-            if removedAnnotationKey || removedAnnotationModifiers || removedOCRKey || removedOCRModifiers,
+            let removedSaveKey = cleanObject.removeValue(forKey: "saveKeyCode") != nil
+            let removedSaveModifiers = cleanObject.removeValue(forKey: "saveCarbonModifiers") != nil
+            if removedAnnotationKey || removedAnnotationModifiers || removedOCRKey || removedOCRModifiers
+                || removedSaveKey || removedSaveModifiers,
                 let clean = try? JSONSerialization.data(
                     withJSONObject: cleanObject, options: [.prettyPrinted, .sortedKeys])
             {
