@@ -53,13 +53,13 @@ enum ArrowShape {
             return Drawing(fill: head, stroke: shaft, strokeWidth: width, lineCap: .round)
 
         case .tapered:
-            var headLength = min(length * 0.32, 110 * scale)
-            headLength = max(headLength, min(length * 0.55, 12 * scale))
-            headLength = max(headLength, min(length * 0.55, width * 2.6))
-            headLength = min(headLength, length * 0.88)
+            var headLength = min(length * 0.24, 88 * scale)
+            headLength = max(headLength, min(length * 0.5, 10 * scale))
+            headLength = max(headLength, min(length * 0.5, width * 2.3))
+            headLength = min(headLength, length * 0.82)
 
-            let barbHalfWidth = headLength * 0.5
-            let shaftHalfWidth = headLength * 0.193
+            let barbHalfWidth = headLength * 0.48
+            let shaftHalfWidth = headLength * 0.17
             let barbBase = point(end, back: headLength, direction: direction)
             let shaftJoin = point(end, back: headLength * 0.795, direction: direction)
 

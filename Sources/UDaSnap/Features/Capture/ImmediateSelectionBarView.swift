@@ -25,7 +25,7 @@ enum ImmediateCapturePreset {
 @MainActor
 final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
-    static let preferredSize = NSSize(width: 686, height: 46)
+    static let preferredSize = NSSize(width: 635, height: 46)
 
     private static let tools: [AnnotationTool] = [
         .rectangle, .ellipse, .arrow, .text, .number,
@@ -46,7 +46,8 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
     private var toolButtons: [AnnotationTool: ImmediateToolbarButton] = [:]
     private let styleButton = ImmediateToolbarButton(
         symbol: "paintpalette", fallbackSymbol: "paintbrush", tooltip: "样式（颜色、线宽、字号）")
-    private let arrowStyleButton = ArrowStyleButton(theme: .immediate)
+    private var arrowStyleMenu: ArrowStyleHoverMenu?
+    private var arrowToolButton: ImmediateToolbarButton?
     private let pinButton = ImmediateToolbarButton(symbol: "pin", tooltip: "贴图")
     private let scrollButton = ImmediateToolbarButton(
         symbol: "scroll", fallbackSymbol: "doc.plaintext", tooltip: "滚动截图")
@@ -103,21 +104,30 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
             let button = ImmediateToolbarButton(
                 symbol: symbol(for: tool),
                 fallbackSymbol: "square",
-                customImage: tool == .arrow ? ArrowShape.glyph() : nil,
+                customImage: tool == .arrow ? ArrowShape.glyph(size: 16) : nil,
                 tooltip: "\(name(for: tool))（\(shortcut(for: tool))）")
             button.target = self
             button.action = #selector(toolClicked(_:))
+            if tool == .arrow {
+                button.showsBackground = false
+                arrowToolButton = button
+            }
             toolButtons[tool] = button
             addSubview(button)
         }
 
-        arrowStyleButton.onSelect = { [weak self] style in
+        let styleMenu = ArrowStyleHoverMenu(theme: .immediate, direction: .down)
+        styleMenu.style = style.arrowStyle
+        styleMenu.onSelect = { [weak self] style in
             guard let self else { return }
             var next = self.style
             next.arrowStyle = style
             self.apply(next)
         }
-        addSubview(arrowStyleButton)
+        if let arrowToolButton {
+            styleMenu.attach(to: arrowToolButton, bar: self)
+        }
+        arrowStyleMenu = styleMenu
 
         styleButton.target = self
         styleButton.action = #selector(styleClicked)
@@ -209,14 +219,11 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
         for tool in Self.tools {
             guard let button = toolButtons[tool] else { continue }
-            button.frame = NSRect(origin: CGPoint(x: x, y: y), size: buttonSize)
-            x += buttonSize.width + 3
-            if tool == .arrow {
-                arrowStyleButton.frame = NSRect(
-                    origin: CGPoint(x: x, y: y),
-                    size: NSSize(width: 64, height: 28))
-                x += 64 + 3
-            }
+            let width: CGFloat = tool == .arrow ? 44 : buttonSize.width
+            button.frame = NSRect(
+                origin: CGPoint(x: x, y: y),
+                size: NSSize(width: width, height: buttonSize.height))
+            x += width + 3
         }
 
         placeSeparator(index: 0, x: &x)
@@ -266,6 +273,8 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
     private func bindHover(_ button: ImmediateToolbarButton) {
         button.onHoverChanged = { [weak self, weak button] hovered in
             guard let self, let button else { return }
+            // 箭头按钮的悬停交给形状菜单，不再弹文字提示。
+            guard button !== self.arrowToolButton else { return }
             if hovered {
                 scheduleTooltip(for: button)
             } else if self.tooltipButton === button {
@@ -395,7 +404,7 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
     func setStyle(_ style: AnnotationStyle) {
         self.style = style
-        arrowStyleButton.style = style.arrowStyle
+        arrowStyleMenu?.style = style.arrowStyle
         updateArrowToolIcon()
         updateStyleIconTint()
         stylePanel.update(style: style, canUndo: stylePanel.canUndo, canRedo: stylePanel.canRedo)
@@ -404,7 +413,7 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
     private func updateArrowToolIcon() {
         toolButtons[.arrow]?.image = ArrowShape.glyph(
             style: style.arrowStyle,
-            size: 15)
+            size: 16)
     }
 
     private func updateStyleIconTint() {
@@ -441,7 +450,7 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
     private func apply(_ style: AnnotationStyle) {
         self.style = style
-        arrowStyleButton.style = style.arrowStyle
+        arrowStyleMenu?.style = style.arrowStyle
         updateArrowToolIcon()
         stylePanel.update(style: style, canUndo: stylePanel.canUndo, canRedo: stylePanel.canRedo)
         onStyleChange?(style)
@@ -567,6 +576,10 @@ final class ImmediateToolbarButton: NSButton {    var isActive = false {
     var isPrimary = false {
         didSet { refreshAppearance() }
     }
+    /// 箭头工具加宽后只显示图标，不铺任何底色。
+    var showsBackground = true {
+        didSet { refreshAppearance() }
+    }
     /// 给样式按钮用：图标本身始终跟随当前颜色，而不是悬停变蓝。
     var iconTint: NSColor? {
         didSet { refreshAppearance() }
@@ -643,6 +656,15 @@ final class ImmediateToolbarButton: NSButton {    var isActive = false {
     }
 
     private func refreshAppearance() {
+        if !showsBackground {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            if isActive || hovered {
+                contentTintColor = iconTint ?? .systemBlue
+            } else {
+                contentTintColor = iconTint ?? NSColor(calibratedWhite: 0.14, alpha: 1)
+            }
+            return
+        }
         if isPrimary {
             let fill = hovered
                 ? (NSColor.systemBlue.blended(withFraction: 0.12, of: .white) ?? .systemBlue)

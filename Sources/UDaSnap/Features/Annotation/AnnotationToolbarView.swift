@@ -37,7 +37,7 @@ final class AnnotationToolbarView: NSView {
     private var currentStyle = AnnotationStyle()
     private var currentTool: AnnotationTool = .arrow
     private var arrowToolButton: NSButton?
-    private let arrowStyleButton = ArrowStyleButton(theme: .editor, menuDirection: .up)
+    private var arrowStyleMenu: ArrowStyleHoverMenu?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -67,24 +67,24 @@ final class AnnotationToolbarView: NSView {
         toolRow.alignment = .centerY
         toolRow.translatesAutoresizingMaskIntoConstraints = false
 
-        arrowStyleButton.onSelect = { [weak self] style in
+        for tool in toolOrder {
+            let button = makeToolButton(tool)
+            toolRow.addArrangedSubview(button)
+        }
+        toolRow.addArrangedSubview(makeDivider())
+
+        let styleMenu = ArrowStyleHoverMenu(theme: .editor, direction: .up)
+        styleMenu.style = currentStyle.arrowStyle
+        styleMenu.onSelect = { [weak self] style in
             guard let self else { return }
             self.currentStyle.arrowStyle = style
             self.refreshStyle()
             self.onArrowStyleChange?(style)
         }
-        arrowStyleButton.translatesAutoresizingMaskIntoConstraints = false
-        arrowStyleButton.widthAnchor.constraint(equalToConstant: 64).isActive = true
-        arrowStyleButton.heightAnchor.constraint(equalToConstant: 26).isActive = true
-
-        for tool in toolOrder {
-            let button = makeToolButton(tool)
-            toolRow.addArrangedSubview(button)
-            if tool == .arrow {
-                toolRow.addArrangedSubview(arrowStyleButton)
-            }
+        if let arrowToolButton {
+            styleMenu.attach(to: arrowToolButton, bar: self)
         }
-        toolRow.addArrangedSubview(makeDivider())
+        arrowStyleMenu = styleMenu
 
         for color in AnnotationColor.palette {
             let view = ColorSwatchView(color: color.nsColor)
@@ -199,7 +199,9 @@ final class AnnotationToolbarView: NSView {
         button.contentTintColor = .secondaryLabelColor
         button.toolTip = "\(tool.title)（\(shortcutHint(for: tool))）"
         if tool == .arrow {
-            button.image = ArrowShape.glyph(style: currentStyle.arrowStyle)
+            button.image = ArrowShape.glyph(style: currentStyle.arrowStyle, size: 16)
+            button.toolTip = nil
+            button.setAccessibilityLabel(tool.title)
             arrowToolButton = button
         } else if let image = NSImage(
             systemSymbolName: symbol(for: tool), accessibilityDescription: tool.title)
@@ -214,7 +216,8 @@ final class AnnotationToolbarView: NSView {
         button.wantsLayer = true
         button.layer?.cornerRadius = 6
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        let width: CGFloat = tool == .arrow ? 44 : 28
+        button.widthAnchor.constraint(equalToConstant: width).isActive = true
         button.heightAnchor.constraint(equalToConstant: 28).isActive = true
         toolMap[button] = tool
         return button
@@ -340,10 +343,15 @@ final class AnnotationToolbarView: NSView {
             let selected = mapped == tool
             button.state = selected ? .on : .off
             button.contentTintColor = selected ? .controlAccentColor : .secondaryLabelColor
-            button.layer?.backgroundColor =
-                selected
-                ? NSColor.controlAccentColor.withAlphaComponent(0.16).cgColor
-                : NSColor.clear.cgColor
+            if mapped == .arrow {
+                // 箭头按钮加宽后保持无底色，仅用图标颜色表示选中。
+                button.layer?.backgroundColor = NSColor.clear.cgColor
+            } else {
+                button.layer?.backgroundColor =
+                    selected
+                    ? NSColor.controlAccentColor.withAlphaComponent(0.16).cgColor
+                    : NSColor.clear.cgColor
+            }
         }
     }
 
@@ -353,8 +361,10 @@ final class AnnotationToolbarView: NSView {
     }
 
     private func refreshStyle() {
-        arrowStyleButton.style = currentStyle.arrowStyle
-        arrowToolButton?.image = ArrowShape.glyph(style: currentStyle.arrowStyle)
+        arrowStyleMenu?.style = currentStyle.arrowStyle
+        arrowToolButton?.image = ArrowShape.glyph(
+            style: currentStyle.arrowStyle,
+            size: 16)
         for (index, view) in colorViews.enumerated() {
             view.isSelected = AnnotationColor.palette[index] == currentStyle.color
         }
