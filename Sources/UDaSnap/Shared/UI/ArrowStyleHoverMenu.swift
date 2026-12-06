@@ -2,7 +2,7 @@ import AppKit
 import UDaSnapCore
 
 /// 悬停在箭头工具上 1 秒后出现的三选一箭头形状条。
-/// 只有三个箭头图标，没有底板、没有文字；整条宽度跟当前工具条一致。
+/// 只有三个箭头图标，没有底板、没有文字；宽度与箭头按钮一致，三行紧挨。
 @MainActor
 final class ArrowStyleHoverMenu: NSObject {
 
@@ -46,7 +46,7 @@ final class ArrowStyleHoverMenu: NSObject {
         }
     }
 
-    /// 把 1 秒悬停绑定到实际箭头按钮；选项条宽度取自 `bar` 的内容宽度。
+    /// 把 1 秒悬停绑定到实际箭头按钮；选项条宽度与按钮同宽。
     func attach(to anchor: NSView, bar: NSView) {
         if let anchorTracking {
             anchorView?.removeTrackingArea(anchorTracking)
@@ -153,8 +153,9 @@ final class ArrowStyleHoverMenu: NSObject {
         }
 
         let barRect = barWindow.convertToScreen(bar.convert(bar.bounds, to: nil))
-        let width = max(1, barRect.width)
-        let height: CGFloat = 38
+        let anchorRect = barWindow.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let width = max(1, anchorRect.width)
+        let height: CGFloat = 38 * 3
         let screen = window.screen ?? barWindow.screen ?? NSScreen.main
         guard let screen else { return }
         let visible = screen.visibleFrame
@@ -174,7 +175,7 @@ final class ArrowStyleHoverMenu: NSObject {
             }
         }
 
-        var x = barRect.minX + (barRect.width - width) / 2
+        var x = anchorRect.midX - width / 2
         x = min(max(visible.minX + 4, x), visible.maxX - width - 4)
         y = min(max(visible.minY + 4, y), visible.maxY - height - 4)
 
@@ -273,7 +274,7 @@ final class ArrowStyleHoverWindow: NSWindow {
     }
 }
 
-/// 横向三条选项，宽度平均分配；每一格只画一枚箭头。
+/// 竖向三行选项，三行紧挨；每一行只画一枚箭头。
 @MainActor
 final class ArrowStyleOptionsView: NSView {
 
@@ -291,10 +292,10 @@ final class ArrowStyleOptionsView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         let stack = NSStackView()
-        stack.orientation = .horizontal
+        stack.orientation = .vertical
         stack.spacing = 0
         stack.distribution = .fillEqually
-        stack.alignment = .height
+        stack.alignment = .width
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
@@ -355,7 +356,7 @@ final class ArrowStyleOptionButton: NSButton {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: 120, height: 38)
+        NSSize(width: 44, height: 38)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -389,7 +390,7 @@ final class ArrowStyleOptionButton: NSButton {
             color = NSColor.labelColor.withAlphaComponent(0.78)
         }
 
-        let arrowWidth = min(max(52, bounds.width * 0.30), 72)
+        let arrowWidth = min(max(24, bounds.width - 12), 72)
         let midY = bounds.midY
         ArrowShape.draw(
             start: CGPoint(x: bounds.midX - arrowWidth / 2, y: midY),

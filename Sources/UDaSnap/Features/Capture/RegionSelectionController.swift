@@ -1111,7 +1111,11 @@ final class SelectionView: NSView {
             }
         }
 
-        guard let newSelection = aspectFittedRect(aspect: aspect, around: selection) else { return }
+        // 全屏预设统一以整屏尺寸取最大区域并居中；当前选区不参与定位。
+        guard let newSelection = aspectFittedRect(
+            aspect: aspect,
+            around: CGRect(origin: .zero, size: bounds.size))
+        else { return }
 
         if let output {
             let nativeScale = CGFloat(image.width) / bounds.width
