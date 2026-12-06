@@ -19,12 +19,16 @@ final class AnnotationCoordinator {
         contentScale: CGFloat,
         screen: NSScreen,
         pinOrigin: CGPoint,
-        preferredFrame: NSRect? = nil
+        preferredFrame: NSRect? = nil,
+        objects: [AnnotationObject] = []
     ) {
         if editors.isEmpty {
             nextCascadeIndex = 0
         }
-        let document = AnnotationDocument(image: image, contentScale: contentScale)
+        let document = AnnotationDocument(
+            image: image,
+            contentScale: contentScale,
+            objects: objects)
         let cascadeIndex = nextCascadeIndex
         nextCascadeIndex += 1
         let editor = AnnotationEditorWindowController(

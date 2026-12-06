@@ -44,9 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menuBar?.flash()
         }
         annotationCoordinator.onSaved = selection.onSaved
-        selection.onAnnotate = { [weak annotationCoordinator] image, scale, origin, screen in
+        selection.onAnnotate = { [weak annotationCoordinator] image, scale, origin, screen, objects in
             annotationCoordinator?.present(
-                image: image, contentScale: scale, screen: screen, pinOrigin: origin)
+                image: image,
+                contentScale: scale,
+                screen: screen,
+                pinOrigin: origin,
+                objects: objects)
         }
 
         let thumbnailCenter = ScreenshotThumbnailCenter.shared
