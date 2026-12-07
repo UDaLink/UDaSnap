@@ -458,8 +458,8 @@ private final class ScrollSession {
             return
         }
 
-        ScreenshotStorage.copyToClipboard(stitched)
-        let saved = ScreenshotStorage.savePNG(stitched, suffix: "-scroll")
+        let savedResult = ScreenshotStorage.saveAndCopy(stitched, suffix: "-scroll")
+        let saved = savedResult.url
         let size = "\(stitched.width) × \(stitched.height)"
 
         if let saved {

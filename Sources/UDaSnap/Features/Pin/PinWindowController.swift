@@ -57,7 +57,7 @@ final class PinWindowController: NSObject {
     private let pinView: PinView
     private let image: CGImage
     private let savedURL: URL?
-    private let clipboardData: Data?
+    private let clipboardFingerprint: Data?
     private let sourceScreen: NSScreen
     private var onlyThisSpace = false
     private var pinned = true
@@ -68,14 +68,14 @@ final class PinWindowController: NSObject {
     init(
         image: CGImage,
         savedURL: URL?,
-        clipboardData: Data?,
+        clipboardFingerprint: Data?,
         origin: CGPoint,
         onScreen screen: NSScreen,
         displaySize: NSSize? = nil
     ) {
         self.image = image
         self.savedURL = savedURL
-        self.clipboardData = clipboardData
+        self.clipboardFingerprint = clipboardFingerprint
         self.sourceScreen = screen
 
         // 显示尺寸默认 = 原始像素 / 屏的缩放比；指定 displaySize 时按选区大小显示。
@@ -235,7 +235,7 @@ final class PinWindowController: NSObject {
         if let savedURL {
             try? FileManager.default.removeItem(at: savedURL)
         }
-        ScreenshotStorage.clearClipboard(ifMatching: clipboardData)
+        ScreenshotStorage.clearClipboard(ifMatchingFingerprint: clipboardFingerprint)
         close()
     }
 

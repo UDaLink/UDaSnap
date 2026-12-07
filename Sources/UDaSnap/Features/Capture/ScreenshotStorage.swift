@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import ImageIO
 import UDaSnapCore
 import UniformTypeIdentifiers
@@ -70,6 +71,30 @@ enum ScreenshotStorage {
         return target
     }
 
+    /// 保存与复制共用同一份 PNG 数据，避免同一张图被编码两次。
+    /// 返回 32 字节指纹而不是整份 PNG，贴图和缩略图长期持有时不再额外占用十几 MB。
+    static func saveAndCopy(
+        _ image: CGImage, to url: URL? = nil, suffix: String? = nil
+    ) -> (url: URL?, clipboardFingerprint: Data?) {
+        ensureFolder()
+        guard let data = pngData(for: image) else { return (nil, nil) }
+        let base = timestampName() + (suffix ?? "")
+        let target = url ?? uniqueURL(base: base)
+        var savedURL: URL?
+        do {
+            try data.write(to: target, options: .atomic)
+            savedURL = target
+        } catch {
+            // 磁盘失败仍然复制到剪贴板，行为与旧的“先复制再保存”保持一致。
+        }
+        let copied = writePasteboard { $0.setData(data, forType: .png) }
+        return (savedURL, copied ? fingerprint(data) : nil)
+    }
+
+    static func fingerprint(_ data: Data) -> Data {
+        Data(SHA256.hash(data: data))
+    }
+
     @discardableResult
     static func copyToClipboard(_ image: CGImage) -> Data? {
         guard let data = pngData(for: image) else { return nil }
@@ -83,10 +108,10 @@ enum ScreenshotStorage {
     }
 
     /// 只在剪贴板里仍是这张图的 PNG 时才清空，避免误删用户后来复制的内容。
-    static func clearClipboard(ifMatching data: Data?) {
-        guard let data else { return }
+    static func clearClipboard(ifMatchingFingerprint fingerprintValue: Data?) {
+        guard let fingerprintValue else { return }
         let pb = NSPasteboard.general
-        guard pb.data(forType: .png) == data else { return }
+        guard let data = pb.data(forType: .png), fingerprint(data) == fingerprintValue else { return }
         _ = pb.clearContents()
     }
 

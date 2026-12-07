@@ -8,7 +8,12 @@ import UniformTypeIdentifiers
 /// Uses Core Graphics/ImageIO only so the encoder stays testable outside AppKit.
 package enum AIImageEncoder {
     package static func screenshotDataURL(_ image: CGImage) -> String? {
-        if let png = encode(image, as: .png), png.count <= 8_000_000 {
+        // 大截图先编码 PNG 几乎必然超过 8 MB，随后还要缩放并再编码一次 JPEG。
+        // 直接按像素预算走 JPEG 分支，省掉一次几十毫秒的无用 PNG 编码。
+        let pixels = Int64(image.width) * Int64(image.height)
+        if pixels <= 3_000_000,
+            let png = encode(image, as: .png), png.count <= 8_000_000
+        {
             return dataURL(png, mime: "image/png")
         }
 

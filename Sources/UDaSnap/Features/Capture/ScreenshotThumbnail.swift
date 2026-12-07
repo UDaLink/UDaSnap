@@ -6,7 +6,7 @@ import UDaSnapCore
 struct ScreenshotThumbnailItem {
     let image: CGImage
     let savedURL: URL?
-    let clipboardData: Data?
+    let clipboardFingerprint: Data?
     let screen: NSScreen
     let contentScale: CGFloat
     let pinOrigin: CGPoint
@@ -114,7 +114,7 @@ final class ScreenshotThumbnailCenter {
         if let url = item.savedURL {
             try? FileManager.default.removeItem(at: url)
         }
-        ScreenshotStorage.clearClipboard(ifMatching: item.clipboardData)
+        ScreenshotStorage.clearClipboard(ifMatchingFingerprint: item.clipboardFingerprint)
         controller.close(animated: true)
     }
 

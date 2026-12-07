@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.addPin(
                 image: item.image,
                 savedURL: item.savedURL,
-                clipboardData: item.clipboardData,
+                clipboardFingerprint: item.clipboardFingerprint,
                 origin: item.pinOrigin,
                 screen: item.screen)
         }
@@ -291,14 +291,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func addPin(
         image: CGImage,
         savedURL: URL?,
-        clipboardData: Data?,
+        clipboardFingerprint: Data?,
         origin: CGPoint,
         screen: NSScreen
     ) {
         let pin = PinWindowController(
             image: image,
             savedURL: savedURL,
-            clipboardData: clipboardData,
+            clipboardFingerprint: clipboardFingerprint,
             origin: origin,
             onScreen: screen)
         pinStore.add(pin)
@@ -434,8 +434,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
 
-            let clipboardData = ScreenshotStorage.copyToClipboard(image)
-            let saved = ScreenshotStorage.savePNG(image)
+            let savedResult = ScreenshotStorage.saveAndCopy(image)
+            let clipboardFingerprint = savedResult.clipboardFingerprint
+            let saved = savedResult.url
             let size = "\(image.width) × \(image.height)"
 
             if saved != nil {
@@ -453,7 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     ScreenshotThumbnailItem(
                         image: image,
                         savedURL: saved,
-                        clipboardData: clipboardData,
+                        clipboardFingerprint: clipboardFingerprint,
                         screen: screen,
                         contentScale: screen.backingScaleFactor,
                         pinOrigin: pinOrigin,

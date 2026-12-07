@@ -40,10 +40,23 @@ enum CaptureService {
         return CGDisplayCreateImage(id)
     }
 
-    /// 截取单个窗口的完整内容，默认带 macOS 窗口阴影（不加 `-o`），`-x` 静音。
-    /// 使用系统 `screencapture -l`：`CGWindowListCreateImage` 从 macOS 15 起已不可用。
-    /// 窗口即使被别的窗口遮住，也能通过窗口 ID 拿到完整内容。
-    static func captureWindow(id: CGWindowID) -> CGImage? {
+    /// 截取单个窗口的完整内容。
+    ///
+    /// 兼容路径仍是 `screencapture -l`，但放到后台队列执行，避免子进程和 PNG 解码
+    /// 阻塞主线程；调用方通过回调拿到已经解码完成的位图。
+    static func captureWindow(
+        id: CGWindowID,
+        completion: @escaping @MainActor @Sendable (CGImage?) -> Void
+    ) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let image = captureWindowLegacy(id: id)
+            Task { @MainActor in completion(image) }
+        }
+    }
+
+    /// 旧路径：`screencapture -l` 子进程 + 临时 PNG + ImageIO 解码。
+    /// 必须从后台队列调用。
+    private static func captureWindowLegacy(id: CGWindowID) -> CGImage? {
         let temp = FileManager.default.temporaryDirectory
             .appendingPathComponent("UDaSnap-window-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: temp) }

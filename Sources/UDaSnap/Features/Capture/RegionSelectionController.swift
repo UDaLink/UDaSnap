@@ -171,11 +171,15 @@ final class RegionSelectionController: NSObject {
         let generation = sessionGeneration
 
         ScreenshotThumbnailCenter.shared.hideForCapture()
-        let image = CaptureService.captureWindow(id: window.id)
-        ScreenshotThumbnailCenter.shared.restoreAfterCapture()
-        guard generation == sessionGeneration,
-            AppEnvironment.shared.compliance.isAccepted
-        else { return }
+        CaptureService.captureWindow(id: window.id) { [weak self] image in
+            guard let self, generation == self.sessionGeneration else { return }
+            ScreenshotThumbnailCenter.shared.restoreAfterCapture()
+            guard AppEnvironment.shared.compliance.isAccepted else { return }
+            self.completeWindowCapture(image, window: window)
+        }
+    }
+
+    private func completeWindowCapture(_ image: CGImage?, window: WindowCandidate) {
         guard let image else {
             NSSound.beep()
             HUDController.shared.show(
@@ -203,8 +207,9 @@ final class RegionSelectionController: NSObject {
             return
         }
 
-        let clipboardData = ScreenshotStorage.copyToClipboard(image)
-        let saved = ScreenshotStorage.savePNG(image)
+        let savedResult = ScreenshotStorage.saveAndCopy(image)
+        let clipboardFingerprint = savedResult.clipboardFingerprint
+        let saved = savedResult.url
         let size = "\(window.contentPixelWidth) × \(window.contentPixelHeight)"
 
         if saved != nil {
@@ -218,7 +223,7 @@ final class RegionSelectionController: NSObject {
                 ScreenshotThumbnailItem(
                     image: image,
                     savedURL: saved,
-                    clipboardData: clipboardData,
+                    clipboardFingerprint: clipboardFingerprint,
                     screen: screen,
                     contentScale: pixelScale,
                     pinOrigin: window.bounds.origin,
@@ -484,15 +489,16 @@ final class RegionSelectionController: NSObject {
 
     /// 和现有“立即贴图”一致：复制、落盘，再以选区全局原点生成贴图。
     private func commitPin(image: CGImage, rect: CGRect, screen: NSScreen, displaySize: NSSize? = nil) {
-        let clipboardData = ScreenshotStorage.copyToClipboard(image)
-        let saved = ScreenshotStorage.savePNG(image)
+        let savedResult = ScreenshotStorage.saveAndCopy(image)
+        let clipboardFingerprint = savedResult.clipboardFingerprint
+        let saved = savedResult.url
         let globalOrigin = CGPoint(
             x: screen.frame.minX + rect.minX,
             y: screen.frame.minY + rect.minY)
         let pin = PinWindowController(
             image: image,
             savedURL: saved,
-            clipboardData: clipboardData,
+            clipboardFingerprint: clipboardFingerprint,
             origin: globalOrigin,
             onScreen: screen,
             displaySize: displaySize)
@@ -501,8 +507,9 @@ final class RegionSelectionController: NSObject {
 
     /// 和现有“框选截图”一致：复制、落盘、HUD 与右下角缩略图。
     private func commitSave(image: CGImage, rect: CGRect, screen: NSScreen) {
-        let clipboardData = ScreenshotStorage.copyToClipboard(image)
-        let saved = ScreenshotStorage.savePNG(image)
+        let savedResult = ScreenshotStorage.saveAndCopy(image)
+        let clipboardFingerprint = savedResult.clipboardFingerprint
+        let saved = savedResult.url
         if saved != nil {
             let size = "\(image.width) × \(image.height)"
             HUDController.shared.show(
@@ -515,7 +522,7 @@ final class RegionSelectionController: NSObject {
                 ScreenshotThumbnailItem(
                     image: image,
                     savedURL: saved,
-                    clipboardData: clipboardData,
+                    clipboardFingerprint: clipboardFingerprint,
                     screen: screen,
                     contentScale: pixelScale,
                     pinOrigin: origin,
@@ -741,6 +748,32 @@ final class SelectionView: NSView {
         }
     }
 
+    /// 光标移动只影响十字线和提示条，别让整张 5K 截图跟着重绘。
+    private func invalidateMouseOverlay(from old: CGPoint, to new: CGPoint) {
+        for p in [old, new] {
+            invalidate(NSRect(x: 0, y: p.y - 2, width: bounds.width, height: 4))
+            invalidate(NSRect(x: p.x - 2, y: 0, width: 4, height: bounds.height))
+            invalidate(NSRect(x: p.x + 8, y: p.y - 48, width: 380, height: 72))
+        }
+    }
+
+    /// 选区变化时只重绘旧、新选区及其描边/控制点范围。
+    private func invalidateSelectionTransition(from old: CGRect, to new: CGRect) {
+        let padding: CGFloat = 18
+        var dirty = old.insetBy(dx: -padding, dy: -padding)
+            .union(new.insetBy(dx: -padding, dy: -padding))
+        if let actionBar, !actionBar.isHidden {
+            dirty = dirty.union(actionBar.frame.insetBy(dx: -8, dy: -8))
+        }
+        invalidate(dirty)
+    }
+
+    private func invalidate(_ rect: NSRect) {
+        let clipped = rect.intersection(bounds)
+        guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return }
+        setNeedsDisplay(clipped)
+    }
+
     private func drawSelectionChrome(_ ctx: CGContext) {
         // 白描边 + 外侧一圈深色，保证浅底深底都看得清。
         ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor)
@@ -816,9 +849,10 @@ final class SelectionView: NSView {
     // MARK: 交互
 
     override func mouseMoved(with event: NSEvent) {
+        let old = mouse
         mouse = convert(event.locationInWindow, from: nil)
         updateCursor(at: mouse)
-        needsDisplay = true
+        invalidateMouseOverlay(from: old, to: mouse)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -885,10 +919,11 @@ final class SelectionView: NSView {
         p.x = min(max(0, p.x), bounds.width)
         p.y = min(max(0, p.y), bounds.height)
         mouse = p
+        let oldSelection = selection
 
         if let objectDrag {
             updateObjectDrag(objectDrag, to: localPoint(p))
-            needsDisplay = true
+            invalidate(oldSelection.insetBy(dx: -20, dy: -20))
             return
         }
 
@@ -950,7 +985,7 @@ final class SelectionView: NSView {
         if selectionIsComplete {
             layoutActionBar()
         }
-        needsDisplay = true
+        invalidateSelectionTransition(from: oldSelection, to: selection)
     }
 
     override func mouseUp(with event: NSEvent) {
