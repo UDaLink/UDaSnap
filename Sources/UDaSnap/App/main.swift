@@ -3,7 +3,10 @@ import UDaSnapCore
 
 // 无界面自检：截取主屏原始像素尺寸，验证 Retina 与权限链路，不弹任何窗口。
 if CommandLine.arguments.contains("--self-test") {
-    let screen = NSScreen.main!
+    guard let screen = NSScreen.main ?? NSScreen.screens.first else {
+        print("no_screen\n", terminator: "")
+        exit(2)
+    }
     var lines = [
         "screen_points=\(screen.frame.size)",
         "backing_scale=\(screen.backingScaleFactor)",

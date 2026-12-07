@@ -66,6 +66,7 @@ final class HotkeyManager {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var suspended = false
+    private var carbonHandlerStatus: OSStatus = noErr
 
     private static let signature = OSType(0x5544_534E)  // 'UDSN'
     private static let pinID: UInt32 = 3
@@ -86,7 +87,7 @@ final class HotkeyManager {
     // MARK: 启动 / 重载
 
     func start() {
-        installCarbonHandler()
+        carbonHandlerStatus = installCarbonHandler()
         registerAll()
     }
 
@@ -108,31 +109,7 @@ final class HotkeyManager {
 
     private func unregisterAll() {
         unregisterPrimary()
-        if let ref = pinAltRef {
-            UnregisterEventHotKey(ref)
-            pinAltRef = nil
-        }
-        if let ref = appAltRef {
-            UnregisterEventHotKey(ref)
-            appAltRef = nil
-        }
-        if let ref = scrollAltRef {
-            UnregisterEventHotKey(ref)
-            scrollAltRef = nil
-        }
-        if let ref = fullScreenAltRef {
-            UnregisterEventHotKey(ref)
-            fullScreenAltRef = nil
-        }
-        if let ref = immediateAltRef {
-            UnregisterEventHotKey(ref)
-            immediateAltRef = nil
-        }
-        statuses.pinAlt = -1
-        statuses.fullScreenAlt = -1
-        statuses.appAlt = -1
-        statuses.scrollAlt = -1
-        statuses.immediateAlt = -1
+        unregisterAltKeys()
         stopTap()
     }
 
@@ -157,6 +134,7 @@ final class HotkeyManager {
         guard !suspended else { return }
         suspended = true
         unregisterPrimary()
+        unregisterAltKeys()
         stopTap()
     }
 
@@ -168,6 +146,21 @@ final class HotkeyManager {
 
     private func registerAll() {
         guard !suspended else { return }
+
+        if carbonHandlerStatus != noErr {
+            statuses.pin = .carbonFailed(carbonHandlerStatus)
+            statuses.fullScreen = .carbonFailed(carbonHandlerStatus)
+            statuses.app = .carbonFailed(carbonHandlerStatus)
+            statuses.scroll = .carbonFailed(carbonHandlerStatus)
+            statuses.immediate = .carbonFailed(carbonHandlerStatus)
+            statuses.pinAlt = carbonHandlerStatus
+            statuses.fullScreenAlt = carbonHandlerStatus
+            statuses.appAlt = carbonHandlerStatus
+            statuses.scrollAlt = carbonHandlerStatus
+            statuses.immediateAlt = carbonHandlerStatus
+            onStatusChange?(statuses)
+            return
+        }
 
         registerAltKeys()
 
@@ -219,7 +212,7 @@ final class HotkeyManager {
         )
     }
 
-    private func registerAltKeys() {
+    private func unregisterAltKeys() {
         if let ref = pinAltRef {
             UnregisterEventHotKey(ref)
             pinAltRef = nil
@@ -240,6 +233,15 @@ final class HotkeyManager {
             UnregisterEventHotKey(ref)
             immediateAltRef = nil
         }
+        statuses.pinAlt = -1
+        statuses.fullScreenAlt = -1
+        statuses.appAlt = -1
+        statuses.scrollAlt = -1
+        statuses.immediateAlt = -1
+    }
+
+    private func registerAltKeys() {
+        unregisterAltKeys()
         statuses.pinAlt = registerCarbon(.pinBackup, id: Self.pinAltID, ref: &pinAltRef)
         statuses.fullScreenAlt = registerCarbon(
             .fullScreenBackup, id: Self.fullScreenAltID, ref: &fullScreenAltRef)
@@ -274,14 +276,14 @@ final class HotkeyManager {
 
     // MARK: Carbon
 
-    private func installCarbonHandler() {
-        guard handlerRef == nil else { return }
+    private func installCarbonHandler() -> OSStatus {
+        guard handlerRef == nil else { return noErr }
         var eventType = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
         )
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-        InstallEventHandler(
+        return InstallEventHandler(
             GetApplicationEventTarget(),
             { (_, event, userData) -> OSStatus in
                 guard let userData, let event else { return noErr }
@@ -338,9 +340,17 @@ final class HotkeyManager {
         guard AXIsProcessTrusted() else { return false }
         let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-        let callback: CGEventTapCallBack = { _, _, event, userInfo in
+        let callback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo else { return Unmanaged.passUnretained(event) }
             let manager = Unmanaged<HotkeyManager>.fromOpaque(userInfo).takeUnretainedValue()
+
+            // 系统可能因回调超时或用户输入临时禁用 tap；重新启用，否则全局热键会静默失效。
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                if let tap = manager.eventTap {
+                    CGEvent.tapEnable(tap: tap, enable: true)
+                }
+                return Unmanaged.passUnretained(event)
+            }
 
             if manager.suspended { return Unmanaged.passUnretained(event) }
             if manager.matches(event, config: manager.settings.pin) {

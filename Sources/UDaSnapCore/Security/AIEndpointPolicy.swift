@@ -26,10 +26,23 @@ package enum AIEndpointPolicy {
             return true
         }
 
-        let parts = lower.split(separator: ".").compactMap { Int($0) }
-        guard parts.count == 4, parts.allSatisfy({ (0...255).contains($0) }) else {
-            return false
+        // 必须严格是四个点分十进制段；不能用 compactMap，否则
+        // `192.168.1.1.example.com` 会被压缩成 `[192, 168, 1, 1]` 而误判为局域网。
+        let labels = lower.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count == 4 else { return false }
+        var parts: [Int] = []
+        parts.reserveCapacity(4)
+        for label in labels {
+            guard !label.isEmpty,
+                label.allSatisfy({ $0.isASCII && $0.isNumber }),
+                let value = Int(label),
+                (0...255).contains(value)
+            else {
+                return false
+            }
+            parts.append(value)
         }
+
         if parts[0] == 127 || parts[0] == 10 || (parts[0] == 169 && parts[1] == 254) {
             return true
         }

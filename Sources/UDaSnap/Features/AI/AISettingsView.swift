@@ -42,6 +42,9 @@ final class AISettingsView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private let privacyLabel = NSTextField(wrappingLabelWithString: "")
 
     private var saveWorkItem: DispatchWorkItem?
+    private var testGeneration = 0
+    private var connectionTestTask: AITask?
+    private var visionTestTask: AITask?
     nonisolated(unsafe) private var modeObserver: NSObjectProtocol?
     private var isUpdatingUI = false
     private var keyLoaded = false
@@ -349,9 +352,7 @@ final class AISettingsView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         else {
             return false
         }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        return pasteboard.setString(keyField.stringValue, forType: .string)
+        return ScreenshotStorage.copyText(keyField.stringValue)
     }
 
     private func refreshFromStore(loadKey: Bool) {
@@ -454,7 +455,10 @@ final class AISettingsView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         // 只有用户真正编辑过 Key 才写回钥匙串。查看现有 Key 属于只读展示，
         // 这里若写回就会把查看结果当成用户编辑，甚至把 Key 冲掉。
         if next.authEnabled && keyLoaded && keyEditingUnlocked {
-            _ = KeychainStore.save(keyField.stringValue)
+            if !KeychainStore.save(keyField.stringValue) {
+                keyHint.stringValue = "API Key 写入钥匙串失败；当前输入不会在重启后保留。"
+                keyHint.textColor = .systemRed
+            }
         }
         AppEnvironment.shared.aiConfig.update { current in
             current = next
@@ -526,12 +530,17 @@ final class AISettingsView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     @objc private func clearAPIKey() {
+        guard KeychainStore.delete() else {
+            keyHint.stringValue = "清除钥匙串失败，请稍后重试。"
+            keyHint.textColor = .systemRed
+            return
+        }
         keyField.stringValue = ""
         keyLoaded = false
         keyEditingUnlocked = true
         keyField.isEnabled = true
-        _ = KeychainStore.delete()
         keyHint.stringValue = "API Key 已从钥匙串清除；可直接填写新的 Key。"
+        keyHint.textColor = .secondaryLabelColor
         scheduleSave()
     }
 
@@ -581,15 +590,24 @@ final class AISettingsView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         }
         label.stringValue = "测试中…"
         label.textColor = .secondaryLabelColor
+        testGeneration &+= 1
+        let generation = testGeneration
+        connectionTestTask?.cancel()
+        connectionTestTask = nil
+        visionTestTask?.cancel()
+        visionTestTask = nil
         if vision {
-            _ = AIClient.testVision(settings: settings, apiKey: key) { [weak self] result in
-                guard let self else { return }
+            visionTestTask = AIClient.testVision(settings: settings, apiKey: key) { [weak self] result in
+                guard let self, self.testGeneration == generation else { return }
+                self.visionTestTask = nil
                 self.showTestResult(result, label: label, prefix: "读图")
                 self.updateTestButtons()
             }
         } else {
-            _ = AIClient.testConnection(settings: settings, apiKey: key) { [weak self] result in
-                guard let self else { return }
+            connectionTestTask = AIClient.testConnection(settings: settings, apiKey: key) {
+                [weak self] result in
+                guard let self, self.testGeneration == generation else { return }
+                self.connectionTestTask = nil
                 self.showTestResult(result, label: label, prefix: "连接")
                 self.updateTestButtons()
             }

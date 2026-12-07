@@ -104,7 +104,8 @@ final class HUDView: NSView {
                     withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)]
                 ).width
             } ?? 0
-        let width = max(96, ceil(max(titleWidth, detailWidth)) + 26)
+        let maxTextWidth: CGFloat = 320
+        let width = max(96, ceil(min(max(titleWidth, detailWidth), maxTextWidth)) + 26)
         let height: CGFloat = detail == nil ? 32 : 50
         self.hudSize = NSSize(width: width, height: height)
 
@@ -123,21 +124,32 @@ final class HUDView: NSView {
         fill.setFill()
         path.fill()
 
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
         let titleAttrs: [NSAttributedString.Key: Any] = [
             .font: titleFont,
             .foregroundColor: NSColor.white,
+            .paragraphStyle: paragraph,
         ]
         let titleSize = (title as NSString).size(withAttributes: titleAttrs)
         let titleY = bounds.maxY - 9 - titleSize.height
-        (title as NSString).draw(at: NSPoint(x: 13, y: titleY), withAttributes: titleAttrs)
+        let textWidth = max(1, bounds.width - 26)
+        (title as NSString).draw(
+            in: NSRect(x: 13, y: titleY, width: textWidth, height: titleSize.height + 1),
+            withAttributes: titleAttrs)
 
         if let detail {
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: detailFont,
                 .foregroundColor: NSColor.white.withAlphaComponent(0.72),
+                .paragraphStyle: paragraph,
             ]
             let size = (detail as NSString).size(withAttributes: attrs)
-            (detail as NSString).draw(at: NSPoint(x: 13, y: titleY - 2 - size.height), withAttributes: attrs)
+            (detail as NSString).draw(
+                in: NSRect(
+                    x: 13, y: titleY - 2 - size.height,
+                    width: textWidth, height: size.height + 1),
+                withAttributes: attrs)
         }
     }
 }

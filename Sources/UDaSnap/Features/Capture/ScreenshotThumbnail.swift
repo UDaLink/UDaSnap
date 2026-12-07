@@ -126,6 +126,13 @@ final class ScreenshotThumbnailCenter {
         var y = visible.minY + 20
         for controller in sameScreen {
             let size = controller.windowSize
+            // 从底部向上堆叠；空间不足时暂时收起更早的缩略图，
+            // 等前面的缩略图消失后下一次 layout 会自动重新显示。
+            guard y + size.height <= visible.maxY - 20 else {
+                controller.orderOut()
+                continue
+            }
+            if !hiddenForCapture { controller.orderFront() }
             let x = max(visible.minX + 20, visible.maxX - 20 - size.width)
             controller.setFrameOrigin(NSPoint(x: x, y: y))
             y += size.height + 8

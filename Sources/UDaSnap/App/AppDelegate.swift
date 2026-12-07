@@ -10,6 +10,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let pinStore = PinStore()
     private var annotationCoordinator: AnnotationCoordinator?
     private var complianceObservers: [NSObjectProtocol] = []
+    private var fullScreenCaptureGeneration = 0
+    private var fullScreenCaptureInFlight = false
+    private var fullScreenCaptureWorkItem: DispatchWorkItem?
+    private var ocrGeneration = 0
 
     /// 钥匙串密码框关闭瞬间可能把一次键盘事件落到主菜单的「退出」上。
     /// 交互期间先拒绝终止请求，避免用户点「允许」后应用直接消失。
@@ -187,6 +191,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentOnboarding(flushSettings: Bool = true) {
+        cancelPendingFullScreenCapture()
+        ocrGeneration &+= 1
         hotkey?.stop()
         selection?.cancelAll()
         annotationCoordinator?.dismiss()
@@ -313,10 +319,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentOCR(for pin: PinWindowController) {
+        guard AppEnvironment.shared.compliance.isAccepted else {
+            presentOnboarding()
+            return
+        }
+        ocrGeneration &+= 1
+        let generation = ocrGeneration
         let point = NSEvent.mouseLocation
         HUDController.shared.show(
             title: "识别中", detail: "正在读取文字…", at: point, success: true)
-        OCRService.recognize(image: pin.sourceImage) { result in
+        OCRService.recognize(image: pin.sourceImage) { [weak self, weak pin] result in
+            guard let self, let pin,
+                self.ocrGeneration == generation,
+                AppEnvironment.shared.compliance.isAccepted,
+                !pin.isClosed
+            else { return }
             switch result {
             case .text(let text):
                 OCRResultWindowController.present(
@@ -374,9 +391,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             CaptureService.openPermissionSettings()
             return
         }
+        guard !fullScreenCaptureInFlight else {
+            NSSound.beep()
+            return
+        }
+
+        fullScreenCaptureInFlight = true
+        fullScreenCaptureGeneration &+= 1
+        let generation = fullScreenCaptureGeneration
 
         // 菜单项点击后菜单还在收起；等它完全消失再截，避免把菜单本身截进去。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak menuBar] in
+        let work = DispatchWorkItem { [weak self, weak menuBar] in
+            guard let self, self.fullScreenCaptureGeneration == generation else { return }
+            defer {
+                if self.fullScreenCaptureGeneration == generation {
+                    self.fullScreenCaptureInFlight = false
+                    self.fullScreenCaptureWorkItem = nil
+                }
+            }
+            guard AppEnvironment.shared.compliance.isAccepted else { return }
+            guard CaptureService.hasPermission else {
+                HUDController.shared.show(
+                    title: "全屏截图失败",
+                    detail: "屏幕录制权限已不可用",
+                    at: NSEvent.mouseLocation,
+                    success: false
+                )
+                return
+            }
+
             ScreenshotThumbnailCenter.shared.hideForCapture()
             let image = CaptureService.capture(screen: screen)
             ScreenshotThumbnailCenter.shared.restoreAfterCapture()
@@ -425,6 +468,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             }
         }
+        fullScreenCaptureWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+    }
+
+    private func cancelPendingFullScreenCapture() {
+        fullScreenCaptureGeneration &+= 1
+        fullScreenCaptureWorkItem?.cancel()
+        fullScreenCaptureWorkItem = nil
+        fullScreenCaptureInFlight = false
     }
 
     // 用户在系统设置里开了权限再切回来时，菜单栏状态要跟着变。

@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import ImageIO
 import UDaSnapCore
 
@@ -50,12 +51,22 @@ enum CaptureService {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         process.arguments = ["-x", "-l", String(id), temp.path]
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         do {
             try process.run()
         } catch {
             return nil
         }
-        process.waitUntilExit()
+        // 窗口服务器异常时 screencapture 可能挂住，不能让主线程无限等待。
+        if exited.wait(timeout: .now() + 3) == .timedOut {
+            process.terminate()
+            if exited.wait(timeout: .now() + 1) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + 1)
+            }
+            return nil
+        }
 
         guard process.terminationStatus == 0,
             FileManager.default.fileExists(atPath: temp.path),
@@ -90,13 +101,16 @@ enum CaptureService {
         let scaleX = CGFloat(image.width) / screen.frame.width
         let scaleY = CGFloat(image.height) / screen.frame.height
         // NSView 原点在左下，CGImage 裁剪原点在左上，需要翻 y。
-        let pixelRect = CGRect(
+        // `.integral` 可能把贴边选区扩出图像范围，先和图像边界取交集。
+        let rawPixelRect = CGRect(
             x: selection.minX * scaleX,
             y: (screen.frame.height - selection.maxY) * scaleY,
             width: selection.width * scaleX,
             height: selection.height * scaleY
         ).integral
-        guard pixelRect.width >= 1, pixelRect.height >= 1 else { return nil }
+        let imageBounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let pixelRect = rawPixelRect.intersection(imageBounds)
+        guard !pixelRect.isNull, pixelRect.width >= 1, pixelRect.height >= 1 else { return nil }
         return image.cropping(to: pixelRect)
     }
 }

@@ -594,7 +594,9 @@ private final class SSEStreamDelegate: NSObject, URLSessionDataDelegate, @unchec
     private let onDelta: @MainActor @Sendable (String) -> Void
     private let onDone: @MainActor @Sendable () -> Void
     private let onError: @MainActor @Sendable (Error) -> Void
-    private var buffer = ""
+    /// 保持在字节层，网络分片切开 UTF-8 多字节字符时不会被整块丢弃。
+    private var buffer = Data()
+    private var dataLines: [String] = []
     private var statusCode = 0
     private var errorData = Data()
     private var finished = false
@@ -624,16 +626,11 @@ private final class SSEStreamDelegate: NSObject, URLSessionDataDelegate, @unchec
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard !finished, !task.isCancelled else { return }
         if statusCode >= 400 {
-            errorData.append(data)
+            if errorData.count < 256_000 { errorData.append(data) }
             return
         }
-        guard let text = String(data: data, encoding: .utf8) else { return }
-        buffer += text
-        while let newline = buffer.firstIndex(of: "\n") {
-            let line = String(buffer[..<newline]).trimmingCharacters(in: .whitespacesAndNewlines)
-            buffer.removeSubrange(buffer.startIndex...newline)
-            if !line.isEmpty { consume(line: line) }
-        }
+        buffer.append(data)
+        drainLines()
     }
 
     func urlSession(_ session: URLSession, task sessionTask: URLSessionTask, didCompleteWithError error: Error?) {
@@ -651,16 +648,44 @@ private final class SSEStreamDelegate: NSObject, URLSessionDataDelegate, @unchec
             fail(AIAPIError.http(statusCode, message), session: session)
             return
         }
-        if !buffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            consume(line: buffer.trimmingCharacters(in: .whitespacesAndNewlines))
-            buffer = ""
+        drainLines()
+        if !buffer.isEmpty {
+            let trailing = String(data: buffer, encoding: .utf8) ?? ""
+            buffer.removeAll()
+            consume(line: trailing.trimmingCharacters(in: .whitespacesAndNewlines))
         }
+        flushData()
         finish(session: session)
     }
 
+    private func drainLines() {
+        while let newline = buffer.firstIndex(of: 0x0A) {
+            let lineData = Data(buffer[..<newline])
+            buffer.removeSubrange(buffer.startIndex...newline)
+            guard let line = String(data: lineData, encoding: .utf8) else { continue }
+            consume(line: line.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
     private func consume(line: String) {
+        // SSE 事件以空行结束；一个事件可以有多行 data:，需合并后再解析 JSON。
+        if line.isEmpty {
+            flushData()
+            return
+        }
         guard line.hasPrefix("data:") else { return }
         let payload = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+        dataLines.append(payload)
+    }
+
+    private func flushData() {
+        guard !dataLines.isEmpty else { return }
+        let payload = dataLines.joined(separator: "\n")
+        dataLines.removeAll()
+        handlePayload(payload)
+    }
+
+    private func handlePayload(_ payload: String) {
         if payload == "[DONE]" {
             finish(session: nil)
             return

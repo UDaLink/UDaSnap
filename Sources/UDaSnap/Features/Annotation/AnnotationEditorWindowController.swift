@@ -45,7 +45,10 @@ final class AnnotationEditorWindowController: NSWindowController, NSWindowDelega
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.backgroundColor = .windowBackgroundColor
-        window.minSize = NSSize(width: 760, height: 430)
+        let visible = screen.visibleFrame
+        window.minSize = NSSize(
+            width: min(760, max(360, visible.width - 24)),
+            height: min(430, max(300, visible.height - 24)))
         super.init(window: window)
         window.delegate = self
         buildUI()
@@ -224,7 +227,7 @@ final class AnnotationEditorWindowController: NSWindowController, NSWindowDelega
         let standardSize = standardWindowSize()
         var frame = window.frame
         if let preferredFrame {
-            let minSize = NSSize(width: 760, height: 430)
+            let minSize = window.minSize
             let sourceSize = preferredFrame.size
             if sourceSize.width > standardSize.width || sourceSize.height > standardSize.height {
                 frame.size = standardSize
@@ -271,8 +274,10 @@ final class AnnotationEditorWindowController: NSWindowController, NSWindowDelega
         let pixelWidth = max(1, canvas.document.canvasSize.width)
         let pixelHeight = max(1, canvas.document.canvasSize.height)
         let zoom = max(0.03, min(maxCanvasWidth / pixelWidth, maxCanvasHeight / pixelHeight, 1))
-        let width = max(760, min(visible.width * 0.94, pixelWidth * zoom + 24))
-        let height = max(430, min(visible.height * 0.92, pixelHeight * zoom + toolbarHeight + 24))
+        let minWidth = min(760, max(360, visible.width - 24))
+        let minHeight = min(430, max(300, visible.height - 24))
+        let width = max(minWidth, min(visible.width * 0.94, pixelWidth * zoom + 24))
+        let height = max(minHeight, min(visible.height * 0.92, pixelHeight * zoom + toolbarHeight + 24))
         return NSSize(width: width, height: height)
     }
 

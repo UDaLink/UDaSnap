@@ -51,6 +51,7 @@ final class PinWindowController: NSObject {
 
     var onClose: (() -> Void)?
     var actions: PinActions?
+    private(set) var isClosed = false
 
     private let panel: PinPanel
     private let pinView: PinView
@@ -131,6 +132,8 @@ final class PinWindowController: NSObject {
     }
 
     func close() {
+        guard !isClosed else { return }
+        isClosed = true
         rail?.hide(animated: false)
         rail = nil
         panel.close()
@@ -138,7 +141,21 @@ final class PinWindowController: NSObject {
     }
 
     fileprivate func copy() {
-        ScreenshotStorage.copyToClipboard(image)
+        if ScreenshotStorage.copyToClipboard(image) != nil {
+            HUDController.shared.show(
+                title: "已复制",
+                detail: "贴图",
+                at: NSEvent.mouseLocation,
+                success: true
+            )
+        } else {
+            HUDController.shared.show(
+                title: "复制失败",
+                detail: "剪贴板暂时不可写",
+                at: NSEvent.mouseLocation,
+                success: false
+            )
+        }
     }
 
     fileprivate func saveAs() {
@@ -170,7 +187,21 @@ final class PinWindowController: NSObject {
     }
 
     fileprivate func setFrame(_ frame: NSRect) {
-        panel.setFrame(frame, display: true)
+        var f = frame.standardized
+        let visible = (panel.screen ?? sourceScreen).visibleFrame
+        let minSide: CGFloat = 40
+        let maxWidth = max(minSide, visible.width - 40)
+        let maxHeight = max(minSide, visible.height - 40)
+        f.size.width = min(max(minSide, f.width), maxWidth)
+        f.size.height = min(max(minSide, f.height), maxHeight)
+        // 允许贴图部分出屏，但至少保留 40pt 在可见区域内，避免拖丢。
+        let minX = visible.minX - f.width + minSide
+        let maxX = visible.maxX - minSide
+        let minY = visible.minY - f.height + minSide
+        let maxY = visible.maxY - minSide
+        f.origin.x = min(max(f.origin.x, minX), maxX)
+        f.origin.y = min(max(f.origin.y, minY), maxY)
+        panel.setFrame(f, display: true)
         updateRailFrame()
     }
 

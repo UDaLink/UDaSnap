@@ -197,16 +197,20 @@ final class ImmediateAnnotationModel {
 /// 选区缩放时，按比例缩放单个对象。point 坐标，字号随较小边缩放。
 /// anchorX/anchorY 是缩放锚点在对象坐标系（选区左上角原点）里的位置；
 /// 拖拽选区手柄时传入对侧边角，标注才会跟着被拖动的那一侧伸缩。
+/// originOffset 是旧选区原点到新选区原点的位移（x 向右、y 向下），
+/// 拖拽左边/上边时原点会移动，必须叠加，否则标注会整体偏到错误位置。
 func immediateScaledObject(
     _ object: AnnotationObject,
     sx: CGFloat,
     sy: CGFloat,
     anchorX: CGFloat = 0,
-    anchorY: CGFloat = 0
+    anchorY: CGFloat = 0,
+    originOffsetX: CGFloat = 0,
+    originOffsetY: CGFloat = 0
 ) -> AnnotationObject {
     guard sx > 0, sy > 0 else { return object }
-    let tx = anchorX * (1 - sx)
-    let ty = anchorY * (1 - sy)
+    let tx = anchorX * (1 - sx) + originOffsetX
+    let ty = anchorY * (1 - sy) + originOffsetY
     var copy = object
     copy.frame = CGRect(
         x: object.frame.minX * sx + tx,

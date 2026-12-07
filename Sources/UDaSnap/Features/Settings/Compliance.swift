@@ -291,7 +291,11 @@ final class ComplianceStore {
     }
 
     func saveNow() {
-        guard let data = try? JSONEncoder().encode(settings) else { return }
-        try? data.write(to: url, options: .atomic)
+        do {
+            let data = try JSONEncoder().encode(settings)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            NSLog("UDaSnap: compliance settings save failed: \(error.localizedDescription)")
+        }
     }
 }

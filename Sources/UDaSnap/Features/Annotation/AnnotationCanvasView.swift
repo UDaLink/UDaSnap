@@ -355,7 +355,11 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
 
     private func documentPoint(for event: NSEvent) -> CGPoint {
         let point = convert(event.locationInWindow, from: nil)
-        return CGPoint(x: point.x / max(zoom, 0.01), y: point.y / max(zoom, 0.01))
+        let raw = CGPoint(x: point.x / max(zoom, 0.01), y: point.y / max(zoom, 0.01))
+        let canvas = document.canvasSize
+        return CGPoint(
+            x: min(max(0, raw.x), max(0, canvas.width)),
+            y: min(max(0, raw.y), max(0, canvas.height)))
     }
 
     // MARK: - Draft drawing
@@ -454,9 +458,10 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     private func addNumber(at point: CGPoint) {
         document.checkpoint()
         let diameter = 28 * document.contentScale
+        let canvas = document.canvasSize
         let frame = CGRect(
-            x: point.x - diameter / 2,
-            y: point.y - diameter / 2,
+            x: min(max(0, point.x - diameter / 2), max(0, canvas.width - diameter)),
+            y: min(max(0, point.y - diameter / 2), max(0, canvas.height - diameter)),
             width: diameter,
             height: diameter)
         let object = AnnotationObject(
@@ -497,23 +502,30 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         textEditor?.removeFromSuperview()
         let scale = document.contentScale * zoom
         let font = AnnotationTextMetrics.font(size: style.fontSize * scale)
-        let width = max(160, min(document.canvasSize.width * zoom - origin.x * zoom, 420 * scale))
-        let height = max(font.pointSize * 2.4, 32)
-        let frame = NSRect(
-            x: origin.x * zoom - 2,
-            y: origin.y * zoom - 2,
-            width: width,
-            height: height)
+        let canvasWidth = document.canvasSize.width * zoom
+        let canvasHeight = document.canvasSize.height * zoom
+        let remainingWidth = max(40, canvasWidth - origin.x * zoom - 2)
+        let width = max(40, min(420 * scale, remainingWidth))
+        let initialHeight = max(font.pointSize * 2.4, 32)
+        let remainingHeight = max(32, canvasHeight - origin.y * zoom - 2)
+        let height = min(initialHeight, remainingHeight)
+        // 靠近右边/下边时把编辑框往里推，避免固定最小宽度伸出画布。
+        let x = max(0, min(origin.x * zoom - 2, canvasWidth - width - 2))
+        let y = max(0, min(origin.y * zoom - 2, canvasHeight - height - 2))
+        let frame = NSRect(x: x, y: y, width: width, height: height)
 
         let textView = InlineAnnotationTextView(frame: frame)
         textView.font = font
         textView.textColor = style.color.nsColor
         textView.drawsBackground = false
         textView.isRichText = false
-        textView.isVerticallyResizable = false
+        textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
+        textView.maxSize = NSSize(width: width, height: max(32, canvasHeight))
         textView.textContainerInset = NSSize(width: 3, height: 3)
         textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.heightTracksTextView = false
         textView.delegate = self
         textView.onCommit = { [weak self] in self?.commitTextEditing() }
         textView.string = text
@@ -535,6 +547,26 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     func textDidEndEditing(_ notification: Notification) {
         guard !isEndingTextEditing else { return }
         commitTextEditing()
+    }
+
+    func textDidChange(_ notification: Notification) {
+        guard let textView = textEditor,
+            let layoutManager = textView.layoutManager,
+            let container = textView.textContainer
+        else { return }
+        layoutManager.ensureLayout(for: container)
+        let used = layoutManager.usedRect(for: container)
+        let desired = max(
+            32,
+            min(
+                textView.maxSize.height,
+                used.height + textView.textContainerInset.height * 2 + 2))
+        guard abs(textView.frame.height - desired) > 0.5 else { return }
+        let bottom = min(
+            textView.frame.minY + desired,
+            document.canvasSize.height * zoom)
+        textView.frame.size.height = max(32, bottom - textView.frame.minY)
+        textView.needsDisplay = true
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -570,7 +602,8 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         textView.onCommit = nil
         textView.removeFromSuperview()
 
-        if text.isEmpty {
+        let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if isBlank {
             if let editingID {
                 document.remove(id: editingID)
                 selectedID = nil
@@ -588,7 +621,12 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             for: text,
             style: style,
             contentScale: document.contentScale)
-        let frame = CGRect(origin: origin, size: size)
+        let canvas = document.canvasSize
+        let frame = CGRect(
+            origin: CGPoint(
+                x: min(max(0, origin.x), max(0, canvas.width - size.width)),
+                y: min(max(0, origin.y), max(0, canvas.height - size.height))),
+            size: size)
         if let editingID, let index = document.objects.firstIndex(where: { $0.id == editingID }) {
             var object = document.objects[index]
             object.frame = frame

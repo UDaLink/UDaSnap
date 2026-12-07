@@ -214,7 +214,12 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
     private func layoutBar() {
         let height: CGFloat = 46
         var x: CGFloat = 7
-        let buttonSize = NSSize(width: 28, height: 28)
+        // 窄屏时压缩按钮与间距，至少让操作条落在视口内；常规宽度仍是 28pt。
+        let itemCount: CGFloat = 18
+        let fixedSpace: CGFloat = 120
+        let available = max(1, bounds.width - 14)
+        let buttonWidth = max(16, min(28, (available - fixedSpace) / itemCount))
+        let buttonSize = NSSize(width: buttonWidth, height: 28)
         let y = (height - buttonSize.height) / 2
 
         for tool in Self.tools {
@@ -244,9 +249,10 @@ final class ImmediateSelectionBarView: NSVisualEffectView, NSPopoverDelegate {
 
         cancelButton.frame = NSRect(origin: CGPoint(x: x, y: y), size: buttonSize)
         x += buttonSize.width + 4
+        let saveWidth = max(24, buttonSize.width + 4)
         saveButton.frame = NSRect(
             origin: CGPoint(x: x, y: (height - 30) / 2),
-            size: NSSize(width: 32, height: 30))
+            size: NSSize(width: saveWidth, height: 30))
     }
 
     private func placeSeparator(index: Int, x: inout CGFloat) {

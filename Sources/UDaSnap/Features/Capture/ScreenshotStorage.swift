@@ -38,7 +38,11 @@ enum ScreenshotStorage {
     }
 
     static func ensureFolder() {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            NSLog("UDaSnap: screenshot folder unavailable: \(error.localizedDescription)")
+        }
     }
 
     static func timestampName() -> String {
@@ -69,9 +73,7 @@ enum ScreenshotStorage {
     @discardableResult
     static func copyToClipboard(_ image: CGImage) -> Data? {
         guard let data = pngData(for: image) else { return nil }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setData(data, forType: .png)
+        guard writePasteboard({ $0.setData(data, forType: .png) }) else { return nil }
         return data
     }
 
@@ -85,15 +87,43 @@ enum ScreenshotStorage {
         guard let data else { return }
         let pb = NSPasteboard.general
         guard pb.data(forType: .png) == data else { return }
-        pb.clearContents()
+        _ = pb.clearContents()
     }
 
     /// 只写纯文本；识字模式不碰图片剪贴板。
     @discardableResult
     static func copyText(_ text: String) -> Bool {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        return pb.setString(text, forType: .string)
+        writePasteboard { $0.setString(text, forType: .string) }
+    }
+
+    /// `NSPasteboard.clearContents()` 会先抹掉用户原有内容。写入失败时
+    /// 尝试恢复旧条目，避免“复制失败但剪贴板已被清空”的数据破坏。
+    private static func writePasteboard(_ write: (NSPasteboard) -> Bool) -> Bool {
+        let pasteboard = NSPasteboard.general
+        let snapshot = snapshot(of: pasteboard)
+        guard pasteboard.clearContents() != 0 else { return false }
+        guard write(pasteboard) else {
+            _ = pasteboard.clearContents()
+            if !snapshot.isEmpty {
+                _ = pasteboard.writeObjects(snapshot)
+            }
+            return false
+        }
+        return true
+    }
+
+    private static func snapshot(of pasteboard: NSPasteboard) -> [NSPasteboardItem] {
+        (pasteboard.pasteboardItems ?? []).compactMap { item in
+            let copy = NSPasteboardItem()
+            var hasData = false
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    copy.setData(data, forType: type)
+                    hasData = true
+                }
+            }
+            return hasData ? copy : nil
+        }
     }
 
     static func revealFolder() {

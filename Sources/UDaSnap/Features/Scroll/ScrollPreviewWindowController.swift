@@ -155,7 +155,13 @@ final class ScrollPreviewWindowController: NSWindowController, NSWindowDelegate 
 
     @objc private func copyAction() {
         guard let image else { return }
-        ScreenshotStorage.copyToClipboard(image)
+        guard ScreenshotStorage.copyToClipboard(image) != nil else {
+            copyButton.title = "复制失败"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.copyButton.title = "复制"
+            }
+            return
+        }
         copyButton.title = "已复制"
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             self?.copyButton.title = "复制"

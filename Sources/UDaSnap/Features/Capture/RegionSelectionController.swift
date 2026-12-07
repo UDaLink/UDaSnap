@@ -21,6 +21,8 @@ enum CaptureMode {
 /// 区域框选限制在单块屏内（跨屏框选是二期项）；应用模式可选跨屏窗口。
 @MainActor
 final class RegionSelectionController: NSObject {
+    fileprivate static let maxOutputEdge = 16_384
+    fileprivate static let maxOutputPixels: Int64 = 64_000_000
 
     private let pinStore: PinStore
     private lazy var scrollCapture = ScrollCaptureController()
@@ -29,6 +31,8 @@ final class RegionSelectionController: NSObject {
     private var windowSelector: WindowSelectionController?
     private var active = false
     private var mode: CaptureMode = .pin
+    private var sessionGeneration = 0
+    private var immediateActionCommitted = false
 
     /// 截图模式保存完成后的回调（true 表示落盘成功），用来闪一下菜单栏图标。
     var onSaved: ((Bool) -> Void)?
@@ -55,6 +59,7 @@ final class RegionSelectionController: NSObject {
         }
 
         self.mode = mode
+        immediateActionCommitted = false
         ScrollPreviewWindowController.shared.dismiss()
         switch mode {
         case .app, .annotateWindow:
@@ -65,6 +70,11 @@ final class RegionSelectionController: NSObject {
     }
 
     private func beginAppSelection() {
+        guard !active,
+            AppEnvironment.shared.compliance.isAccepted,
+            !scrollCapture.isRunning
+        else { return }
+        sessionGeneration &+= 1
         let selector = WindowSelectionController()
         windowSelector = selector
         active = true
@@ -81,6 +91,8 @@ final class RegionSelectionController: NSObject {
     }
 
     private func beginRegionSelection(mode: CaptureMode) {
+        guard !active, AppEnvironment.shared.compliance.isAccepted else { return }
+        sessionGeneration &+= 1
         var captured: [(NSScreen, CGImage)] = []
         ScreenshotThumbnailCenter.shared.hideForCapture()
         for screen in NSScreen.screens {
@@ -151,11 +163,19 @@ final class RegionSelectionController: NSObject {
     }
 
     private func finish(window: WindowCandidate) {
+        guard AppEnvironment.shared.compliance.isAccepted else {
+            teardown()
+            return
+        }
         teardown()
+        let generation = sessionGeneration
 
         ScreenshotThumbnailCenter.shared.hideForCapture()
         let image = CaptureService.captureWindow(id: window.id)
         ScreenshotThumbnailCenter.shared.restoreAfterCapture()
+        guard generation == sessionGeneration,
+            AppEnvironment.shared.compliance.isAccepted
+        else { return }
         guard let image else {
             NSSound.beep()
             HUDController.shared.show(
@@ -171,7 +191,11 @@ final class RegionSelectionController: NSObject {
             NSScreen.screens.first {
                 $0.frame.contains(
                     CGPoint(x: window.bounds.midX, y: window.bounds.midY))
-            } ?? NSScreen.main ?? NSScreen.screens[0]
+            } ?? NSScreen.main ?? NSScreen.screens.first
+        guard let screen else {
+            NSSound.beep()
+            return
+        }
         let pixelScale = CGFloat(image.width) / max(window.bounds.width, 1)
 
         if mode == .annotateWindow {
@@ -213,6 +237,10 @@ final class RegionSelectionController: NSObject {
     }
 
     private func finish(rect: CGRect, screen: NSScreen, image: CGImage, mode: CaptureMode) {
+        guard AppEnvironment.shared.compliance.isAccepted else {
+            teardown()
+            return
+        }
         guard let cropped = CaptureService.crop(image: image, selection: rect, screen: screen) else {
             teardown()
             return
@@ -234,14 +262,19 @@ final class RegionSelectionController: NSObject {
             let saved = ScreenshotStorage.savePNG(cropped)
             let point = NSEvent.mouseLocation
             HUDController.shared.show(title: "识别中", detail: "正在读取文字…", at: point, success: true)
+            let generation = sessionGeneration
 
             OCRService.recognize(image: cropped) { [weak self] result in
+                guard let self,
+                    self.sessionGeneration == generation,
+                    AppEnvironment.shared.compliance.isAccepted
+                else { return }
                 switch result {
                 case .text(let text):
-                    if saved != nil { self?.onSaved?(true) }
+                    if saved != nil { self.onSaved?(true) }
                     OCRResultWindowController.present(text: text, savedImage: saved, at: point)
                 case .noText:
-                    if saved != nil { self?.onSaved?(true) }
+                    if saved != nil { self.onSaved?(true) }
                     HUDController.shared.show(
                         title: "未识别到文字",
                         detail: saved == nil ? "原图保存失败" : "原图已保存",
@@ -301,10 +334,18 @@ final class RegionSelectionController: NSObject {
         screen: NSScreen,
         image: CGImage
     ) {
+        guard !immediateActionCommitted else { return }
         if action == .cancel {
+            immediateActionCommitted = true
             teardown()
             return
         }
+        guard AppEnvironment.shared.compliance.isAccepted else {
+            immediateActionCommitted = true
+            teardown()
+            return
+        }
+        immediateActionCommitted = true
 
         guard let cropped = CaptureService.crop(image: image, selection: rect, screen: screen) else {
             NSSound.beep()
@@ -345,17 +386,29 @@ final class RegionSelectionController: NSObject {
 
         case .scroll:
             teardown()
+            let generation = sessionGeneration
             // 等窗口服务器真正撤掉遮罩后再开始抓帧，否则首帧会把工具栏一起截进去。
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-                self?.startScrollCapture(initialImage: cropped, rect: rect, screen: screen)
+                guard let self,
+                    self.sessionGeneration == generation,
+                    AppEnvironment.shared.compliance.isAccepted,
+                    !self.active
+                else { return }
+                self.startScrollCapture(initialImage: cropped, rect: rect, screen: screen)
             }
 
         case .appWindow:
             teardown()
+            let generation = sessionGeneration
             // 同理：窗口选择层会冻结当前屏幕，晚一拍再冻结可避免残留立即截图的操作条。
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-                self?.mode = .app
-                self?.beginAppSelection()
+                guard let self,
+                    self.sessionGeneration == generation,
+                    AppEnvironment.shared.compliance.isAccepted,
+                    !self.active
+                else { return }
+                self.mode = .app
+                self.beginAppSelection()
             }
 
         case .fullScreen, .cancel:
@@ -383,10 +436,21 @@ final class RegionSelectionController: NSObject {
         return resizedImage(image, to: outputSize) ?? image
     }
 
+    fileprivate static func isOutputSizeAllowed(_ size: CGSize) -> Bool {
+        guard size.width.isFinite, size.height.isFinite,
+            size.width > 0, size.height > 0,
+            size.width <= CGFloat(maxOutputEdge), size.height <= CGFloat(maxOutputEdge)
+        else { return false }
+        let width = Int(size.width.rounded())
+        let height = Int(size.height.rounded())
+        guard width > 0, height > 0 else { return false }
+        return Int64(width) * Int64(height) <= maxOutputPixels
+    }
+
     private func resizedImage(_ image: CGImage, to size: CGSize) -> CGImage? {
         let width = Int(size.width.rounded())
         let height = Int(size.height.rounded())
-        guard width > 0, height > 0 else { return nil }
+        guard width > 0, height > 0, Self.isOutputSizeAllowed(size) else { return nil }
         if width == image.width, height == image.height { return image }
 
         let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
@@ -467,6 +531,8 @@ final class RegionSelectionController: NSObject {
     }
 
     private func startScrollCapture(initialImage: CGImage, rect: CGRect, screen: NSScreen) {
+        guard AppEnvironment.shared.compliance.isAccepted, !active, !scrollCapture.isRunning
+        else { return }
         let center = CGPoint(
             x: screen.frame.minX + rect.midX,
             y: screen.frame.minY + rect.midY)
@@ -490,6 +556,7 @@ final class RegionSelectionController: NSObject {
     }
 
     private func teardown() {
+        sessionGeneration &+= 1
         windowSelector?.dismiss()
         windowSelector = nil
         for w in overlays { w.orderOut(nil) }
@@ -733,10 +800,13 @@ final class SelectionView: NSView {
         let size = str.size()
         let pad: CGFloat = 6
         let bg = CGRect(x: origin.x, y: origin.y, width: size.width + pad * 2, height: size.height + pad * 2)
+        let maxX = max(0, bounds.width - bg.width)
+        let maxY = max(0, bounds.height - bg.height)
         let clamped = CGRect(
-            x: min(max(0, bg.minX), bounds.width - bg.width),
-            y: min(max(0, bg.minY), bounds.height - bg.height),
-            width: bg.width, height: bg.height
+            x: max(0, min(bg.minX, maxX)),
+            y: max(0, min(bg.minY, maxY)),
+            width: min(bg.width, bounds.width),
+            height: min(bg.height, bounds.height)
         )
         NSColor.black.withAlphaComponent(0.72).setFill()
         NSBezierPath(roundedRect: clamped, xRadius: 5, yRadius: 5).fill()
@@ -865,7 +935,13 @@ final class SelectionView: NSView {
                 annotationModel.replaceAll(
                     selectionResizeObjects.map {
                         immediateScaledObject(
-                            $0, sx: sx, sy: sy, anchorX: anchorX, anchorY: anchorY)
+                            $0,
+                            sx: sx,
+                            sy: sy,
+                            anchorX: anchorX,
+                            anchorY: anchorY,
+                            originOffsetX: oldSelection.minX - newSelection.minX,
+                            originOffsetY: oldSelection.maxY - newSelection.maxY)
                     })
             }
             selection = newSelection
@@ -1112,6 +1188,26 @@ final class SelectionView: NSView {
             }
         }
 
+        if let output, !RegionSelectionController.isOutputSizeAllowed(output) {
+            let alert = NSAlert()
+            alert.messageText = "输出尺寸过大"
+            alert.informativeText =
+                "最大边不能超过 \(RegionSelectionController.maxOutputEdge) px，总像素不能超过 \(RegionSelectionController.maxOutputPixels / 1_000_000) MP。请改小尺寸后重试。"
+            alert.addButton(withTitle: "知道了")
+            alert.alertStyle = .warning
+            let alertLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+            alert.window.level = alertLevel
+            alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.async {
+                alert.window.level = alertLevel
+                alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+                alert.window.orderFrontRegardless()
+            }
+            alert.runModal()
+            return
+        }
+
         // 常用比例以当前选区短边为基准，长边等比扩展；尺寸预设仍按整屏取最大区域。
         let newSelection: CGRect?
         switch preset {
@@ -1278,7 +1374,10 @@ final class SelectionView: NSView {
             return
         }
 
-        let size = ImmediateSelectionBarView.preferredSize
+        let preferred = ImmediateSelectionBarView.preferredSize
+        let size = NSSize(
+            width: max(1, min(preferred.width, bounds.width - 16)),
+            height: preferred.height)
         let gap: CGFloat = 12
         let margin: CGFloat = 8
         var origin = CGPoint.zero
@@ -1566,14 +1665,18 @@ final class SelectionView: NSView {
     private func beginTextEditing(at point: CGPoint) {
         commitTextEditing()
         let style = annotationStyle
-        let maxWidth = max(80, selection.width - point.x - 6)
+        let maxWidth = max(40, selection.width - point.x - 6)
         let probe = AnnotationTextMetrics.size(
             for: "文字", style: style, contentScale: 1, maxWidth: maxWidth)
-        let width = min(maxWidth, max(120, probe.width))
+        let width = max(40, min(maxWidth, max(80, probe.width)))
         let height = max(30, style.fontSize * 1.7)
         let origin = CGPoint(
-            x: selection.minX + point.x,
-            y: selection.maxY - point.y - height)
+            x: min(
+                selection.minX + point.x,
+                max(selection.minX, selection.maxX - width - 2)),
+            y: min(
+                selection.maxY - point.y - height,
+                max(selection.minY, selection.maxY - height - 2)))
 
         let editor = InlineAnnotationTextView(
             frame: NSRect(origin: origin, size: NSSize(width: width, height: height)))
@@ -1614,7 +1717,7 @@ final class SelectionView: NSView {
         editor.removeFromSuperview()
         window?.makeFirstResponder(self)
 
-        guard !text.isEmpty else {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             needsDisplay = true
             return
         }
@@ -1625,6 +1728,9 @@ final class SelectionView: NSView {
         var origin = anchor
         if origin.x + size.width > selection.width {
             origin.x = max(0, selection.width - size.width)
+        }
+        if origin.y + size.height > selection.height {
+            origin.y = max(0, selection.height - size.height)
         }
         let object = AnnotationObject(
             frame: CGRect(origin: origin, size: size),

@@ -16,6 +16,13 @@ package struct ScrollFrame: Sendable {
 package enum ScrollStitcher {
 
     package static let maxHeight = 60000
+    /// 长图是 RGBA 位图，单张 64 MP 已约 256 MB；超过这个量级很容易触发内存峰值。
+    private static let maxPixels: Int64 = 64_000_000
+
+    package static func maxHeight(forWidth width: Int) -> Int {
+        guard width > 0 else { return 0 }
+        return min(maxHeight, max(1, Int(maxPixels / Int64(width))))
+    }
 
     /// 通过横向采样后的灰度行指纹，寻找 current 顶部相对 previous 的纵向位移。
     /// 只在画面中部取样，避免固定表头/底栏干扰。
@@ -88,13 +95,15 @@ package enum ScrollStitcher {
         let width = first.image.width
         let height = first.image.height
         guard width > 0, height > 0 else { return nil }
+        let effectiveMaxHeight = min(maxHeight, Self.maxHeight(forWidth: width))
+        guard effectiveMaxHeight > 0 else { return nil }
 
         guard let firstProfile = RowProfile(image: first.image),
             let secondProfile = RowProfile(image: frames[1].image),
             firstProfile.height == height,
             secondProfile.height == height
         else {
-            return simpleCompose(frames: frames, maxHeight: maxHeight)
+            return simpleCompose(frames: frames, maxHeight: effectiveMaxHeight)
         }
 
         let bands = staticBands(first: firstProfile, second: secondProfile)
@@ -125,17 +134,17 @@ package enum ScrollStitcher {
         let bodyStart = header
         let bodyEnd = height - footer
         let initialBodyHeight = bodyEnd - bodyStart
-        guard initialBodyHeight > 0 else { return simpleCompose(frames: frames, maxHeight: maxHeight) }
+        guard initialBodyHeight > 0 else { return simpleCompose(frames: frames, maxHeight: effectiveMaxHeight) }
 
         // 先估算总高，避免在绘制中途才发现超出上限。
         // 每一帧的新内容就是相对上一帧的位移量，不能拿“当前页高”去首帧的 bodyEnd 里找。
         var predictedBody = initialBodyHeight
         for frame in frames.dropFirst() where frame.shift > 0 {
             predictedBody += frame.shift
-            if header + predictedBody + footer >= maxHeight { break }
+            if header + predictedBody + footer >= effectiveMaxHeight { break }
         }
 
-        let canvasHeight = min(maxHeight, header + predictedBody + footer)
+        let canvasHeight = min(effectiveMaxHeight, header + predictedBody + footer)
         guard canvasHeight > 0,
             let context = CGContext(
                 data: nil,
@@ -294,8 +303,9 @@ package enum ScrollStitcher {
         guard let first = frames.first else { return nil }
         let width = first.image.width
         let height = first.image.height
-        let canvasHeight = min(maxHeight, height)
-        guard canvasHeight > 0,
+        let effectiveMaxHeight = min(maxHeight, Self.maxHeight(forWidth: width))
+        let canvasHeight = min(effectiveMaxHeight, height)
+        guard width > 0, canvasHeight > 0,
             let context = CGContext(
                 data: nil, width: width, height: canvasHeight,
                 bitsPerComponent: 8, bytesPerRow: 0,

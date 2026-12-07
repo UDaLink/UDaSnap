@@ -313,11 +313,21 @@ enum SettingsFile {
     }
 
     static func save(_ settings: AppSettings) {
-        guard let data = try? JSONEncoder().encode(settings) else { return }
-        try? data.write(to: url, options: .atomic)
+        do {
+            let data = try JSONEncoder().encode(settings)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            NSLog("UDaSnap: settings save failed: \(error.localizedDescription)")
+        }
     }
 
     static func delete() {
-        try? FileManager.default.removeItem(at: url)
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            // 已经不存在，视为成功。
+        } catch {
+            NSLog("UDaSnap: settings delete failed: \(error.localizedDescription)")
+        }
     }
 }

@@ -57,7 +57,7 @@ private final class ScrollSession {
     private let targetPID: pid_t?
     private let targetName: String?
     private let globalRect: CGRect
-    private let maxHeight = ScrollStitcher.maxHeight
+    private let maxHeight: Int
 
     private var frames: [ScrollFrame] = []
     private var panel: ScrollStatusPanel?
@@ -94,6 +94,7 @@ private final class ScrollSession {
         self.selection = selection
         self.targetPID = targetPID
         self.targetName = targetName
+        self.maxHeight = ScrollStitcher.maxHeight(forWidth: initialImage.width)
         self.globalRect = CGRect(
             x: screen.frame.minX + selection.minX,
             y: screen.frame.minY + selection.minY,
@@ -153,7 +154,7 @@ private final class ScrollSession {
     private func scheduleAutoStep() {
         guard !finished, autoMode else { return }
         if estimatedHeight >= maxHeight {
-            finish(reason: "已达到 60000 px 上限")
+            finish(reason: "已达到 \(maxHeight) px 上限")
             return
         }
         if frames.count >= 200 {

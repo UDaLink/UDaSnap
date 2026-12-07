@@ -72,7 +72,11 @@ package final class AIConfigStore {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(settings) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        do {
+            let data = try JSONEncoder().encode(settings)
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            NSLog("UDaSnap: AI settings save failed: \(error.localizedDescription)")
+        }
     }
 }

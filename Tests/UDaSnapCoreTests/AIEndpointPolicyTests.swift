@@ -26,6 +26,21 @@ final class AIEndpointPolicyTests: XCTestCase {
         }
     }
 
+    func testRejectsRemoteHTTPWithLocalLookingHostnamePrefix() {
+        for value in [
+            "http://192.168.1.1.example.com/v1",
+            "http://10.0.0.1.attacker.test/v1",
+            "http://127.0.0.1.example.com/v1",
+            "http://172.16.1.2.example.com/v1",
+        ] {
+            XCTAssertFalse(AIEndpointPolicy.allows(URL(string: value)!), value)
+            XCTAssertNotNil(
+                AIEndpointPolicy.httpRejectionMessage(for: URL(string: value)!),
+                value
+            )
+        }
+    }
+
     func testRejectsEmptyAndUnsupportedSchemes() {
         XCTAssertFalse(AIEndpointPolicy.allows(URL(string: "file:///tmp/a")!))
         XCTAssertFalse(AIEndpointPolicy.allows(URL(string: "ftp://example.com")!))

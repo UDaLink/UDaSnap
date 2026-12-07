@@ -22,6 +22,7 @@ final class AnnotationCoordinator {
         preferredFrame: NSRect? = nil,
         objects: [AnnotationObject] = []
     ) {
+        guard AppEnvironment.shared.compliance.isAccepted else { return }
         if editors.isEmpty {
             nextCascadeIndex = 0
         }
@@ -67,6 +68,7 @@ final class AnnotationCoordinator {
     }
 
     private func commit(_ image: CGImage, pinOrigin: CGPoint, screen: NSScreen, makePin: Bool) {
+        guard AppEnvironment.shared.compliance.isAccepted else { return }
         let clipboardData = ScreenshotStorage.copyToClipboard(image)
         let saved = ScreenshotStorage.savePNG(image)
         if makePin {
@@ -79,9 +81,12 @@ final class AnnotationCoordinator {
             pinStore.add(pin)
         }
         if saved != nil {
+            let copied = clipboardData != nil
             HUDController.shared.show(
                 title: makePin ? "已贴图" : "已保存",
-                detail: makePin ? "已复制、保存并贴图" : "已复制并保存",
+                detail: makePin
+                    ? (copied ? "已复制、保存并贴图" : "已保存并贴图；剪贴板写入失败")
+                    : (copied ? "已复制并保存" : "已保存；剪贴板写入失败"),
                 at: NSEvent.mouseLocation,
                 success: true
             )
@@ -89,7 +94,9 @@ final class AnnotationCoordinator {
         } else {
             HUDController.shared.show(
                 title: "保存失败",
-                detail: "已复制到剪贴板，检查 ~/Pictures/UDaSnap 写入权限",
+                detail: clipboardData == nil
+                    ? "剪贴板和磁盘都写入失败，请检查权限"
+                    : "已复制到剪贴板，检查 ~/Pictures/UDaSnap 写入权限",
                 at: NSEvent.mouseLocation,
                 success: false
             )

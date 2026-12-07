@@ -24,6 +24,7 @@ final class OCRResultWindowController: NSWindowController, NSWindowDelegate, NST
     private var countLabel: NSTextField!
 
     static func present(text: String, savedImage: URL?, at point: NSPoint) {
+        guard AppEnvironment.shared.compliance.isAccepted else { return }
         let controller = OCRResultWindowController(text: text, savedImage: savedImage, at: point)
         liveWindows.append(controller)
 
@@ -68,6 +69,7 @@ final class OCRResultWindowController: NSWindowController, NSWindowDelegate, NST
 
         let hint = NSTextField(wrappingLabelWithString: "")
         hint.frame = NSRect(x: 16, y: 380, width: 528, height: 32)
+        hint.autoresizingMask = [.width, .minYMargin]
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .secondaryLabelColor
         hint.maximumNumberOfLines = 2
@@ -112,11 +114,13 @@ final class OCRResultWindowController: NSWindowController, NSWindowDelegate, NST
 
         let copyClose = NSButton(title: "复制并关闭", target: self, action: #selector(copyAndClose))
         copyClose.frame = NSRect(x: 428, y: 12, width: 116, height: 30)
+        copyClose.autoresizingMask = [.minXMargin, .maxYMargin]
         copyClose.bezelStyle = .rounded
         content.addSubview(copyClose)
 
         let copy = NSButton(title: "复制", target: self, action: #selector(copyOnly))
         copy.frame = NSRect(x: 336, y: 12, width: 80, height: 30)
+        copy.autoresizingMask = [.minXMargin, .maxYMargin]
         copy.bezelStyle = .rounded
         content.addSubview(copy)
     }
