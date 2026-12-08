@@ -27,8 +27,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     static let shared = SettingsWindowController()
 
+    private static let systemSettingsBundleID = "com.apple.systempreferences"
+    private static let accessibilityPromptBundleID =
+        "com.apple.accessibility.universalAccessAuthWarn"
+
     private weak var manager: HotkeyManager?
     private weak var activeRecorder: RecorderView?
+    private var permissionReturnObservers: [NSObjectProtocol] = []
+    private var awaitingPermissionReturn = false
+    private var permissionUIWasFrontmost = false
+    private var hasRequestedAccessibility = false
     private let shortcutView = FlippedView()
     private let aiPane = AISettingsView(frame: NSRect(x: 0, y: 0, width: 680, height: 840))
     private let privacyPane = PrivacySettingsView(frame: NSRect(x: 0, y: 0, width: 680, height: 840))
@@ -59,7 +67,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         )
         window.title = "UDaSnap 偏好设置"
         window.isReleasedWhenClosed = false
-        // 普通窗口层级：用户打开其他窗口时可以正常盖住偏好设置，不强制置顶。
+        // 默认普通层级；show() 时若已有浮动窗口，会临时升到 floating，关闭后恢复。
         window.level = .normal
         super.init(window: window)
         window.delegate = self
@@ -358,6 +366,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func show(manager: HotkeyManager, page: PreferencesPage = .ai) {
+        cancelPermissionReturnWait()
         self.manager = manager
         manager.onStatusChange = { [weak self] statuses in self?.render(statuses) }
 
@@ -372,6 +381,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         // LSUIElement 进程上，窗口一直不出现。
         switchPage(page, refresh: false)
 
+        // AI 结果窗、OCR、贴图和标注编辑器都是浮动层级。设置窗若始终留在
+        // normal，用户点「打开 AI 设置」后会被这些窗口盖住，点击也无法前置。
+        // 只在当前确有浮动窗口时临时升到 floating；关闭后恢复 normal。
+        let hasVisibleFloatingWindow = NSApp.windows.contains {
+            $0 !== window && $0.isVisible && $0.level == .floating
+        }
+        window?.level = hasVisibleFloatingWindow ? .floating : .normal
+
         NSApp.activate(ignoringOtherApps: true)
         window?.center()
         window?.makeKeyAndOrderFront(nil)
@@ -385,6 +402,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// 撤回同意或清除配置时立即收起设置窗。清除配置时不能 flush，
     /// 否则 AI 页里的旧 Key 会被写回刚删掉的配置和钥匙串。
     func dismissForComplianceChange(flush: Bool = true) {
+        cancelPermissionReturnWait()
         if flush {
             aiPane.flush()
         } else {
@@ -392,6 +410,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         activeRecorder = nil
         window?.orderOut(nil)
+        window?.level = .normal
     }
 
     private func endRecordingIfNeeded() {
@@ -401,7 +420,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        cancelPermissionReturnWait()
         aiPane.flush()
+        window?.level = .normal
         if activeRecorder != nil {
             activeRecorder = nil
             manager?.resume()
@@ -531,7 +552,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         case .tapRunning:
             lines.append("✅ 强力模式运行中：\(config.display)（已拦截系统事件）")
         case .tapNoAccessibility:
-            lines.append("⚠️ 强力模式需要「辅助功能」授权：系统设置 → 隐私与安全性 → 辅助功能，允许 UDaSnap。")
+            lines.append(
+                "⚠️ 强力模式需要「辅助功能」授权：系统设置 → 隐私与安全 → 辅助功能（macOS 27 为「设备控制和数据访问」），允许 UDaSnap。"
+            )
         case .tapFailed:
             lines.append("⚠️ 事件拦截创建失败，请改用其它组合键。")
         }
@@ -564,22 +587,146 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         var settings = manager.settings
         settings.forceTap = forceTapBox.state == .on
         if settings.forceTap && !HotkeyManager.hasAccessibility {
-            HotkeyManager.requestAccessibility()
-            HotkeyManager.openAccessibilitySettings()
+            openAccessibilitySettings()
         }
         manager.update(settings)
         render(manager.statuses)
     }
 
     @objc private func openAX() {
-        HotkeyManager.requestAccessibility()
+        openAccessibilitySettings()
+    }
+
+    /// 打开系统设置后，系统会把前台交还给之前的 App（可能是豆包或浏览器）。
+    /// UDaSnap 是 LSUIElement，设置窗会留在那个 App 后面，看起来像“闪退”。
+    /// 这里记录这次跳转，等系统设置窗口真正关闭后再把设置窗拉回前台。
+    private func openAccessibilitySettings() {
+        guard window?.isVisible == true else { return }
+        beginWaitingForPermissionReturn()
+
+        // 首次仍走系统授权提示，让 UDaSnap 出现在辅助功能列表里；
+        // 之后直接打开设置页，避免每次点击都叠一个同名提示框。
+        if !HotkeyManager.hasAccessibility && !hasRequestedAccessibility {
+            hasRequestedAccessibility = true
+            HotkeyManager.requestAccessibility()
+        }
         HotkeyManager.openAccessibilitySettings()
+    }
+
+    private func beginWaitingForPermissionReturn() {
+        cancelPermissionReturnWait()
+        awaitingPermissionReturn = true
+        permissionUIWasFrontmost = false
+
+        let center = NSWorkspace.shared.notificationCenter
+        permissionReturnObservers.append(
+            center.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                let bundleID =
+                    (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
+                    .bundleIdentifier
+                Task { @MainActor [weak self] in
+                    self?.permissionApplicationActivated(bundleID: bundleID)
+                }
+            })
+        permissionReturnObservers.append(
+            center.addObserver(
+                forName: NSWorkspace.didTerminateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                let bundleID =
+                    (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
+                    .bundleIdentifier
+                Task { @MainActor [weak self] in
+                    self?.permissionApplicationTerminated(bundleID: bundleID)
+                }
+            })
+    }
+
+    private func permissionApplicationActivated(bundleID: String?) {
+        guard awaitingPermissionReturn, let bundleID else { return }
+        if bundleID == Self.systemSettingsBundleID
+            || bundleID == Self.accessibilityPromptBundleID
+        {
+            permissionUIWasFrontmost = true
+            return
+        }
+        guard permissionUIWasFrontmost else { return }
+
+        // 给设置窗关闭动画留一点时间，再确认系统设置是否真的没有窗口了。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.awaitingPermissionReturn else { return }
+            guard !self.systemSettingsHasVisibleWindow() else { return }
+            self.restorePreferencesAfterPermissionFlow()
+        }
+    }
+
+    private func permissionApplicationTerminated(bundleID: String?) {
+        guard awaitingPermissionReturn, bundleID == Self.systemSettingsBundleID else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, self.awaitingPermissionReturn else { return }
+            guard !self.systemSettingsHasVisibleWindow() else { return }
+            self.restorePreferencesAfterPermissionFlow()
+        }
+    }
+
+    private func systemSettingsHasVisibleWindow() -> Bool {
+        let pids = Set(
+            NSRunningApplication.runningApplications(
+                withBundleIdentifier: Self.systemSettingsBundleID
+            ).map(\.processIdentifier)
+        )
+        guard !pids.isEmpty else { return false }
+        guard
+            let windows = CGWindowListCopyWindowInfo(
+                [.optionOnScreenOnly, .excludeDesktopElements],
+                kCGNullWindowID
+            ) as? [[String: Any]]
+        else { return false }
+        return windows.contains { info in
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                pids.contains(pid)
+            else { return false }
+            let layer = info[kCGWindowLayer as String] as? Int ?? 0
+            let alpha = info[kCGWindowAlpha as String] as? Double ?? 1
+            let bounds = info[kCGWindowBounds as String] as? [String: Any]
+            let height = bounds?["Height"] as? Double ?? 0
+            return layer == 0 && alpha > 0 && height > 1
+        }
+    }
+
+    private func restorePreferencesAfterPermissionFlow() {
+        guard awaitingPermissionReturn else { return }
+        cancelPermissionReturnWait()
+        guard let window, window.isVisible else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
         manager?.reload()
+        if let manager {
+            render(manager.statuses)
+        }
+    }
+
+    private func cancelPermissionReturnWait() {
+        awaitingPermissionReturn = false
+        permissionUIWasFrontmost = false
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in permissionReturnObservers {
+            center.removeObserver(observer)
+        }
+        permissionReturnObservers.removeAll()
     }
 
     @objc private func closeWindow() {
+        cancelPermissionReturnWait()
         aiPane.flush()
         window?.orderOut(nil)
+        window?.level = .normal
         activeRecorder = nil
         manager?.resume()
     }
