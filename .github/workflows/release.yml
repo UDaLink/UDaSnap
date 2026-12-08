@@ -11,33 +11,148 @@ permissions:
 
 jobs:
   build:
-    name: Universal app and assets
+    name: Universal signed and notarized app
     # arm64 macOS hosted runners can queue for a long time under capacity pressure.
     # The Intel image builds the same universal binary and releases deterministically.
     runs-on: macos-15-intel
+    env:
+      NOTARY_PROFILE: UDaSnapNotary
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Validate release secrets
+        env:
+          CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          missing=0
+          require() {
+            if [ -z "${!1:-}" ]; then
+              echo "::error::$1 is empty. Configure it in repository secrets."
+              missing=1
+            fi
+          }
+          require CERT_P12
+          require CERT_PASSWORD
+          require KEYCHAIN_PASSWORD
+
+          if [ -n "${APPSTORE_API_KEY_ID:-}" ] || [ -n "${APPSTORE_API_ISSUER_ID:-}" ] || [ -n "${APPSTORE_API_PRIVATE_KEY:-}" ]; then
+            require APPSTORE_API_KEY_ID
+            require APPSTORE_API_ISSUER_ID
+            require APPSTORE_API_PRIVATE_KEY
+          else
+            require APPLE_ID
+            require APPLE_APP_SPECIFIC_PASSWORD
+            require APPLE_TEAM_ID
+          fi
+
+          if [ "$missing" -ne 0 ]; then
+            echo "::error::Release requires Developer ID signing and notarization credentials."
+            exit 1
+          fi
+
+      - name: Import Developer ID certificate
+        env:
+          CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="$RUNNER_TEMP/udasnap-signing.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/developer-id.p12"
+          echo "$CERT_P12" | base64 -D > "$CERT_PATH"
+          security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" \
+            -P "$CERT_PASSWORD" \
+            -A -t cert -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          security set-key-partition-list \
+            -S apple-tool:,apple: \
+            -k "$KEYCHAIN_PASSWORD" \
+            "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" \
+            $(security list-keychains -d user | tr -d '"')
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
+            | awk -F'"' '/Developer ID Application/{print $2; exit}')"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::No Developer ID Application identity found in the imported certificate."
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "SIGN_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          rm -f "$CERT_PATH"
+
+      - name: Configure notary credentials
+        env:
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [ -n "${APPSTORE_API_KEY_ID:-}" ]; then
+            KEY_DIR="$RUNNER_TEMP/private_keys"
+            mkdir -p "$KEY_DIR"
+            KEY_PATH="$KEY_DIR/AuthKey_${APPSTORE_API_KEY_ID}.p8"
+            printf '%s' "$APPSTORE_API_PRIVATE_KEY" > "$KEY_PATH"
+            chmod 600 "$KEY_PATH"
+            xcrun notarytool store-credentials "$NOTARY_PROFILE" \
+              --key "$KEY_PATH" \
+              --key-id "$APPSTORE_API_KEY_ID" \
+              --issuer "$APPSTORE_API_ISSUER_ID"
+          else
+            xcrun notarytool store-credentials "$NOTARY_PROFILE" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD"
+          fi
+
       - name: Toolchain
         run: swift --version
 
-      - name: Build app
+      - name: Build signed app
+        env:
+          REQUIRE_SIGNING: "1"
         run: bash ./build.sh
 
-      - name: Verify signature
-        run: |
-          codesign --verify --deep --strict dist/UDaSnap.app
-          plutil -p dist/UDaSnap.app/Contents/Info.plist
-
-      - name: Package
+      - name: Verify Developer ID signature
         run: |
           set -euo pipefail
+          codesign --verify --deep --strict --verbose=2 dist/UDaSnap.app
+          SIGN_INFO="$(codesign -dv --verbose=4 dist/UDaSnap.app 2>&1)"
+          printf '%s\n' "$SIGN_INFO"
+          printf '%s' "$SIGN_INFO" | grep -Fq "Authority=Developer ID Application"
+          printf '%s' "$SIGN_INFO" | grep -Fq "runtime"
+
+      - name: Notarize and staple
+        run: bash ./scripts/notarize.sh dist/UDaSnap.app
+
+      - name: Verify notarization
+        run: |
+          xcrun stapler validate dist/UDaSnap.app
+          spctl -a -vvv -t install dist/UDaSnap.app
+
+      - name: Package notarized app
+        run: |
+          set -euo pipefail
+          PACKAGE_LABEL=notarized bash ./scripts/package.sh
           VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/UDaSnap.app/Contents/Info.plist)"
           BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' dist/UDaSnap.app/Contents/Info.plist)"
-          ZIP="UDaSnap-${VERSION}-macos-universal-unsigned.zip"
-          ditto -c -k --sequesterRsrc --keepParent dist/UDaSnap.app "dist/${ZIP}"
-          (cd dist && shasum -a 256 "${ZIP}" > SHA256SUMS.txt)
+          ZIP="UDaSnap-${VERSION}-macos-universal-notarized.zip"
           echo "ZIP=${ZIP}" >> "$GITHUB_ENV"
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
           echo "BUILD=${BUILD}" >> "$GITHUB_ENV"
@@ -45,7 +160,7 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: UDaSnap-${{ env.VERSION }}-universal
+          name: UDaSnap-${{ env.VERSION }}-universal-notarized
           path: |
             dist/${{ env.ZIP }}
             dist/SHA256SUMS.txt
@@ -61,4 +176,11 @@ jobs:
             "dist/${ZIP}" \
             "dist/SHA256SUMS.txt" \
             --title "UDaSnap ${VERSION}" \
-            --notes "UDaSnap ${VERSION} (build ${BUILD}). Universal macOS build; unsigned and not notarized. See README for the source-build path and SHA256SUMS.txt for verification."
+            --notes "UDaSnap ${VERSION} (build ${BUILD}). Universal macOS build, Developer ID signed with hardened runtime, notarized and stapled. Verify the download with SHA256SUMS.txt."
+
+      - name: Remove signing keychain
+        if: always()
+        run: |
+          if [ -n "${SIGN_KEYCHAIN:-}" ]; then
+            security delete-keychain "$SIGN_KEYCHAIN" || true
+          fi

@@ -9,6 +9,10 @@
 #   Default is ad-hoc ("-"). Pass a stable identity explicitly when you want
 #   TCC/Keychain permissions to survive recompilation:
 #     SIGN_IDENTITY="Your Certificate" bash ./build.sh install
+#
+# Distribution:
+#   SIGN_IDENTITY="Developer ID Application: ..." REQUIRE_SIGNING=1 bash ./build.sh
+#   Then notarize and staple with scripts/notarize.sh.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -22,7 +26,29 @@ APP="$DIST/$APP_NAME.app"
 ARCH_FLAGS=(--arch arm64 --arch x86_64)
 
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
-if [ "$SIGN_IDENTITY" != "-" ] && ! security find-identity -v -p codesigning | grep -Fq "$SIGN_IDENTITY"; then
+REQUIRE_SIGNING="${REQUIRE_SIGNING:-0}"
+
+if [ "$REQUIRE_SIGNING" = "1" ] && [ "$SIGN_IDENTITY" = "-" ]; then
+    echo "!! REQUIRE_SIGNING=1 requires a non-ad-hoc SIGN_IDENTITY."
+    exit 1
+fi
+
+if [ -n "${SIGN_KEYCHAIN:-}" ] && [ ! -f "$SIGN_KEYCHAIN" ]; then
+    echo "!! Signing keychain '$SIGN_KEYCHAIN' not found."
+    exit 1
+fi
+
+if [ -n "${SIGN_KEYCHAIN:-}" ]; then
+    IDENTITIES="$(security find-identity -v -p codesigning "$SIGN_KEYCHAIN")"
+else
+    IDENTITIES="$(security find-identity -v -p codesigning)"
+fi
+
+if [ "$SIGN_IDENTITY" != "-" ] && ! printf '%s' "$IDENTITIES" | grep -Fq "$SIGN_IDENTITY"; then
+    if [ "$REQUIRE_SIGNING" = "1" ]; then
+        echo "!! Signing identity '$SIGN_IDENTITY' not found; refusing to build an unsigned release."
+        exit 1
+    fi
     echo "!! Signing identity '$SIGN_IDENTITY' not found, falling back to ad-hoc."
     SIGN_IDENTITY="-"
 fi
@@ -75,8 +101,22 @@ cp "$ROOT/PRIVACY.md" "$APP/Contents/Resources/Legal/PRIVACY.md"
 cp "$ROOT/TERMS.md" "$APP/Contents/Resources/Legal/TERMS.md"
 
 echo "==> Signing ($SIGN_IDENTITY)"
-codesign --force --deep --sign "$SIGN_IDENTITY" "$APP"
-codesign --verify --verbose=2 "$APP"
+SIGN_ARGS=(--force --sign "$SIGN_IDENTITY")
+if [ -n "${SIGN_KEYCHAIN:-}" ]; then
+    SIGN_ARGS+=(--keychain "$SIGN_KEYCHAIN")
+fi
+USE_HARDENED_RUNTIME=0
+if [ "$SIGN_IDENTITY" != "-" ]; then
+    if [ "$REQUIRE_SIGNING" = "1" ] || printf '%s' "$SIGN_IDENTITY" | grep -Fq "Developer ID Application"; then
+        USE_HARDENED_RUNTIME=1
+    fi
+fi
+if [ "$USE_HARDENED_RUNTIME" = "1" ]; then
+    # Developer ID distribution needs hardened runtime and a secure timestamp.
+    SIGN_ARGS+=(--options runtime --timestamp)
+fi
+codesign "${SIGN_ARGS[@]}" "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
 
 if [ "${1:-}" = "install" ]; then
     echo "==> Installing into /Applications"

@@ -63,7 +63,7 @@ UDaSnap 是一个 macOS 菜单栏截图工具。框选、标注、贴图、滚�
 
 ## 安装
 
-UDaSnap 通过 GitHub 分发，不发布 Mac App Store 版本。推荐从源码构建；预编译包是未签名构建，只适合愿意自行评估风险的用户。
+UDaSnap 通过 GitHub 分发，不发布 Mac App Store 版本。新版 Release 由发布工作流使用 Apple Developer ID 签名、启用 hardened runtime 并完成公证；历史 `2.0.1` 资产仍是 ad-hoc 签名、未公证的构建，只适合愿意自行评估风险的用户。
 
 ### A. 从源码构建（推荐）
 
@@ -81,11 +81,21 @@ bash ./build.sh install    # 安装到 /Applications/UDaSnap.app
 SIGN_IDENTITY="Your Codesigning Identity" bash ./build.sh install
 ```
 
+做分发构建时，必须指定 Developer ID 并打开失败保护；身份不存在时脚本会直接失败，不会静默回退到 ad-hoc：
+
+```bash
+SIGN_IDENTITY="Developer ID Application: Example (TEAMID)" REQUIRE_SIGNING=1 bash ./build.sh
+NOTARY_PROFILE="UDaSnap Notary" bash ./scripts/notarize.sh dist/UDaSnap.app
+PACKAGE_LABEL=notarized bash ./scripts/package.sh
+```
+
+Developer ID 身份会自动使用 `--options runtime --timestamp`。公证凭据的 `notarytool store-credentials` 配置方法见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#发布签名与公证)。
+
 首次运行请在“系统设置 → 隐私与安全性 → 屏幕录制”中允许 UDaSnap，然后重新打开应用。
 
 ### B. 预编译包
 
-`2.0.1` 的预编译包与 `SHA256SUMS.txt` 见 [Releases](https://github.com/UDaLink/UDaSnap/releases)。该包是 ad-hoc 签名的 Universal 构建，**未使用 Apple Developer ID 签名、未公证**，`spctl` 会拒绝它，Gatekeeper 可能阻止首次打开。它不是面向普通用户的安全安装路径；需要可信构建时请使用 A 路径，或自行重新签名。之前的 `1.2.0` 包仍保留在 Release 历史中。
+历史 `2.0.1` 的预编译包与 `SHA256SUMS.txt` 见 [Releases](https://github.com/UDaLink/UDaSnap/releases)。该包是 ad-hoc 签名的 Universal 构建，**未使用 Apple Developer ID 签名、未公证**，`spctl` 会拒绝它，Gatekeeper 可能阻止首次打开。它不是面向普通用户的安全安装路径；需要可信构建时请使用 A 路径，或自行重新签名。从新版发布工作流开始，Release 资产命名为 `...-notarized.zip`，要求 Developer ID 签名、公证并 stapled；若下载新资产仍被 Gatekeeper 阻止，请核对版本与 `SHA256SUMS.txt`。之前的 `1.2.0` 包仍保留在 Release 历史中。
 
 ## 隐私
 

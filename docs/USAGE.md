@@ -146,4 +146,4 @@ AI 分析、截图翻译和 OCR 不占热键，只从菜单栏触发。
 先确认接口需要鉴权；需要时在 AI 设置点“查看”，按系统提示授权钥匙串读取。
 
 **预编译包打不开？**  
-Release 中的包未使用 Developer ID 签名、未公证，Gatekeeper 会阻止。请从源码构建，或自行重新签名。
+历史 `2.0.1` 及更早的包未使用 Developer ID 签名、未公证，Gatekeeper 会阻止；请从源码构建，或自行重新签名。新版 `...-notarized.zip` 已签名、公证并 stapled；若仍打不开，先核对版本与 `SHA256SUMS.txt`。
