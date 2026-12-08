@@ -20,8 +20,8 @@
 - AI 功能会把截图发送到用户配置的第三方接口；该接口的安全和留存由服务方负责。
 - 远程 AI 接口只允许 HTTPS；HTTP 仅允许 localhost、局域网地址和 `.local` 主机。远程 `http://` 会被客户端拒绝，避免 API Key 和截图明文出网。
 - 应用不收集遥测、不自动更新；代码签名和分发方式以仓库说明为准。
-- 历史 `2.0.1` 预编译包是**未签名、未公证**的开发者构建；`spctl` 会拒绝它，macOS Gatekeeper 可能阻止首次打开。它不是面向普通用户的安全安装路径。
-- 新版发布工作流要求 Developer ID Application 签名、hardened runtime、Apple 公证和 stapling，Release 资产命名为 `...-notarized.zip`；缺少凭据时工作流会在构建前失败，不会发布未签名资产。
+- 截至 `2.0.2`，Release 中的预编译包仍是**未签名、未公证**的开发者构建；`spctl` 会拒绝它，macOS Gatekeeper 可能阻止首次打开。它不是面向普通用户的安全安装路径。
+- 发布工作流要求 Developer ID Application 签名、hardened runtime、Apple 公证和 stapling；仓库尚未配置证书与公证凭据，所以本次 `2.0.2` 由本机 ad-hoc 构建后直接发布，工作流会在构建前失败，不会产出签名资产。
 - 源码构建默认使用 ad-hoc 签名；默认构建不代表 Apple 验证或公证。需要本机固定证书时显式设置 `SIGN_IDENTITY`；需要分发时同时设置 `REQUIRE_SIGNING=1` 并完成 `scripts/notarize.sh`。
 
 ## 支持原则

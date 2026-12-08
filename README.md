@@ -5,7 +5,7 @@
 
 UDaSnap 是一个 macOS 菜单栏截图工具。框选、标注、贴图、滚动长图、OCR、AI 理解与翻译，都在同一条从屏幕到结果的链路里完成。
 
-当前版本：`2.0.1` / build `24`。
+当前版本：`2.0.2` / build `25`。
 
 ![platform](https://img.shields.io/badge/platform-macOS%2014%2B-black)
 ![swift](https://img.shields.io/badge/Swift-6-orange)
@@ -63,7 +63,7 @@ UDaSnap 是一个 macOS 菜单栏截图工具。框选、标注、贴图、滚�
 
 ## 安装
 
-UDaSnap 通过 GitHub 分发，不发布 Mac App Store 版本。新版 Release 由发布工作流使用 Apple Developer ID 签名、启用 hardened runtime 并完成公证；历史 `2.0.1` 资产仍是 ad-hoc 签名、未公证的构建，只适合愿意自行评估风险的用户。
+UDaSnap 通过 GitHub 分发，不发布 Mac App Store 版本。发布工作流已支持 Apple Developer ID 签名、hardened runtime 和公证；在仓库配置证书与公证凭据之前，`2.0.2` 仍由本机 ad-hoc 构建、未签名未公证，只适合愿意自行评估风险的用户。
 
 ### A. 从源码构建（推荐）
 
@@ -95,7 +95,7 @@ Developer ID 身份会自动使用 `--options runtime --timestamp`。公证凭�
 
 ### B. 预编译包
 
-历史 `2.0.1` 的预编译包与 `SHA256SUMS.txt` 见 [Releases](https://github.com/UDaLink/UDaSnap/releases)。该包是 ad-hoc 签名的 Universal 构建，**未使用 Apple Developer ID 签名、未公证**，`spctl` 会拒绝它，Gatekeeper 可能阻止首次打开。它不是面向普通用户的安全安装路径；需要可信构建时请使用 A 路径，或自行重新签名。从新版发布工作流开始，Release 资产命名为 `...-notarized.zip`，要求 Developer ID 签名、公证并 stapled；若下载新资产仍被 Gatekeeper 阻止，请核对版本与 `SHA256SUMS.txt`。之前的 `1.2.0` 包仍保留在 Release 历史中。
+`2.0.2` 的预编译包与 `SHA256SUMS.txt` 见 [Releases](https://github.com/UDaLink/UDaSnap/releases)。该包是 ad-hoc 签名的 Universal 构建，**未使用 Apple Developer ID 签名、未公证**，`spctl` 会拒绝它，Gatekeeper 可能阻止首次打开；首次打开需右键选择“打开”，或执行 `xattr -d com.apple.quarantine UDaSnap.app`。它不是面向普通用户的安全安装路径；需要可信构建时请使用 A 路径，或自行重新签名。等仓库配置好 Developer ID 与公证凭据后，发布工作流产出的资产会命名为 `...-notarized.zip`；在那之前请以 Release 正文的签名说明为准。之前的 `1.2.0` 包仍保留在 Release 历史中。
 
 ## 隐私
 
