@@ -69,39 +69,27 @@ final class AnnotationCoordinator {
 
     private func commit(_ image: CGImage, pinOrigin: CGPoint, screen: NSScreen, makePin: Bool) {
         guard AppEnvironment.shared.compliance.isAccepted else { return }
-        let savedResult = ScreenshotStorage.saveAndCopy(image)
-        let clipboardFingerprint = savedResult.clipboardFingerprint
-        let saved = savedResult.url
+        let output = ScreenshotOutput.write(image)
         if makePin {
             let pin = PinWindowController(
                 image: image,
-                savedURL: saved,
-                clipboardFingerprint: clipboardFingerprint,
+                savedURL: output.savedURL,
+                clipboardFingerprint: output.clipboardFingerprint,
                 origin: pinOrigin,
                 onScreen: screen)
             pinStore.add(pin)
         }
-        if saved != nil {
-            let copied = clipboardFingerprint != nil
-            HUDController.shared.show(
-                title: makePin ? "已贴图" : "已保存",
-                detail: makePin
+        let copied = output.copied
+        ScreenshotDelivery.report(
+            output,
+            messages: .init(
+                successTitle: makePin ? "已贴图" : "已保存",
+                successDetail: makePin
                     ? (copied ? "已复制、保存并贴图" : "已保存并贴图；剪贴板写入失败")
                     : (copied ? "已复制并保存" : "已保存；剪贴板写入失败"),
-                at: NSEvent.mouseLocation,
-                success: true
-            )
-            onSaved?(true)
-        } else {
-            HUDController.shared.show(
-                title: "保存失败",
-                detail: clipboardFingerprint == nil
-                    ? "剪贴板和磁盘都写入失败，请检查权限"
-                    : "已复制到剪贴板，检查 ~/Pictures/UDaSnap 写入权限",
-                at: NSEvent.mouseLocation,
-                success: false
-            )
-            onSaved?(false)
-        }
+                failureDetail: copied
+                    ? "已复制到剪贴板，检查 ~/Pictures/UDaSnap 写入权限"
+                    : "剪贴板和磁盘都写入失败，请检查权限"),
+            onSaved: onSaved)
     }
 }

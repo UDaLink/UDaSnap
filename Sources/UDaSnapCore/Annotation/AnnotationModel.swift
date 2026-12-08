@@ -218,9 +218,7 @@ package struct AnnotationDocument {
     package private(set) var image: CGImage
     package var contentScale: CGFloat
     package var objects: [AnnotationObject]
-    private var undoStack: [Snapshot] = []
-    private var redoStack: [Snapshot] = []
-    private let maxHistory = 80
+    private var history = UndoHistory<Snapshot>(limit: 80)
 
     private struct Snapshot {
         let image: CGImage
@@ -237,8 +235,8 @@ package struct AnnotationDocument {
         CGSize(width: CGFloat(image.width), height: CGFloat(image.height))
     }
 
-    package var canUndo: Bool { !undoStack.isEmpty }
-    package var canRedo: Bool { !redoStack.isEmpty }
+    package var canUndo: Bool { history.canUndo }
+    package var canRedo: Bool { history.canRedo }
     package var nextNumber: Int {
         (objects.compactMap {
             if case .number(let value) = $0.kind { return value }
@@ -248,23 +246,23 @@ package struct AnnotationDocument {
 
     /// 一次用户操作前调用一次；拖动中的连续更新不要再调用。
     package mutating func checkpoint() {
-        undoStack.append(Snapshot(image: image, objects: objects))
-        if undoStack.count > maxHistory {
-            undoStack.removeFirst(undoStack.count - maxHistory)
-        }
-        redoStack.removeAll()
+        history.checkpoint(Snapshot(image: image, objects: objects))
     }
 
     package mutating func undo() {
-        guard let snapshot = undoStack.popLast() else { return }
-        redoStack.append(Snapshot(image: image, objects: objects))
+        guard
+            let snapshot = history.undo(
+                current: Snapshot(image: image, objects: objects))
+        else { return }
         image = snapshot.image
         objects = snapshot.objects
     }
 
     package mutating func redo() {
-        guard let snapshot = redoStack.popLast() else { return }
-        undoStack.append(Snapshot(image: image, objects: objects))
+        guard
+            let snapshot = history.redo(
+                current: Snapshot(image: image, objects: objects))
+        else { return }
         image = snapshot.image
         objects = snapshot.objects
     }
@@ -346,11 +344,11 @@ package struct AnnotationDocument {
                         end: CGPoint(x: oldHeight - end.y, y: end.x))
                 case .pen(let points):
                     let mapped = points.map { CGPoint(x: oldHeight - $0.y, y: $0.x) }
-                    copy.frame = boundingRect(for: mapped)
+                    copy.frame = AnnotationDraftGeometry.boundingRect(for: mapped)
                     copy.kind = .pen(mapped)
                 case .highlighter(let points):
                     let mapped = points.map { CGPoint(x: oldHeight - $0.y, y: $0.x) }
-                    copy.frame = boundingRect(for: mapped)
+                    copy.frame = AnnotationDraftGeometry.boundingRect(for: mapped)
                     copy.kind = .highlighter(mapped)
                 }
                 return copy
@@ -384,11 +382,11 @@ package struct AnnotationDocument {
                         end: CGPoint(x: end.y, y: oldWidth - end.x))
                 case .pen(let points):
                     let mapped = points.map { CGPoint(x: $0.y, y: oldWidth - $0.x) }
-                    copy.frame = boundingRect(for: mapped)
+                    copy.frame = AnnotationDraftGeometry.boundingRect(for: mapped)
                     copy.kind = .pen(mapped)
                 case .highlighter(let points):
                     let mapped = points.map { CGPoint(x: $0.y, y: oldWidth - $0.x) }
-                    copy.frame = boundingRect(for: mapped)
+                    copy.frame = AnnotationDraftGeometry.boundingRect(for: mapped)
                     copy.kind = .highlighter(mapped)
                 }
                 return copy
@@ -434,21 +432,6 @@ package struct AnnotationDocument {
             return CGRect(x: oldHeight - rect.maxY, y: rect.minX, width: rect.height, height: rect.width)
         }
         return CGRect(x: rect.minY, y: oldHeight - rect.maxX, width: rect.height, height: rect.width)
-    }
-
-    private func boundingRect(for points: [CGPoint]) -> CGRect {
-        guard let first = points.first else { return .zero }
-        var minX = first.x
-        var maxX = first.x
-        var minY = first.y
-        var maxY = first.y
-        for point in points.dropFirst() {
-            minX = min(minX, point.x)
-            maxX = max(maxX, point.x)
-            minY = min(minY, point.y)
-            maxY = max(maxY, point.y)
-        }
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 }
 

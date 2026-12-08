@@ -1,92 +1,6 @@
 import AppKit
 import UDaSnapCore
 
-/// 立即截图工具条上的对象手柄。与标注编辑器的 8 向手柄一致。
-enum ObjectHandle: CaseIterable {
-    case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
-
-    func point(in rect: CGRect) -> CGPoint {
-        switch self {
-        case .topLeft: return CGPoint(x: rect.minX, y: rect.maxY)
-        case .top: return CGPoint(x: rect.midX, y: rect.maxY)
-        case .topRight: return CGPoint(x: rect.maxX, y: rect.maxY)
-        case .right: return CGPoint(x: rect.maxX, y: rect.midY)
-        case .bottomRight: return CGPoint(x: rect.maxX, y: rect.minY)
-        case .bottom: return CGPoint(x: rect.midX, y: rect.minY)
-        case .bottomLeft: return CGPoint(x: rect.minX, y: rect.minY)
-        case .left: return CGPoint(x: rect.minX, y: rect.midY)
-        }
-    }
-
-    var cursor: NSCursor {
-        switch self {
-        case .top, .bottom: return .resizeUpDown
-        case .left, .right: return .resizeLeftRight
-        case .topLeft, .bottomRight:
-            return NSCursor(
-                image: NSImage(
-                    systemSymbolName: "arrow.up.left.and.arrow.down.right",
-                    variableValue: 1.0,
-                    accessibilityDescription: nil) ?? NSImage(),
-                hotSpot: NSPoint(x: 8, y: 8))
-        case .topRight, .bottomLeft:
-            return NSCursor(
-                image: NSImage(
-                    systemSymbolName: "arrow.up.right.and.arrow.down.left",
-                    variableValue: 1.0,
-                    accessibilityDescription: nil) ?? NSImage(),
-                hotSpot: NSPoint(x: 8, y: 8))
-        }
-    }
-
-    func resizedFrame(_ frame: CGRect, to point: CGPoint) -> CGRect {
-        let original = frame.standardized
-        var minX = original.minX
-        var maxX = original.maxX
-        var minY = original.minY
-        var maxY = original.maxY
-        switch self {
-        case .topLeft:
-            minX = point.x
-            minY = point.y
-        case .top:
-            minY = point.y
-        case .topRight:
-            maxX = point.x
-            minY = point.y
-        case .right:
-            maxX = point.x
-        case .bottomRight:
-            maxX = point.x
-            maxY = point.y
-        case .bottom:
-            maxY = point.y
-        case .bottomLeft:
-            minX = point.x
-            maxY = point.y
-        case .left:
-            minX = point.x
-        }
-
-        let minimum: CGFloat = 6
-        if maxX - minX < minimum {
-            if self == .topLeft || self == .bottomLeft || self == .left {
-                minX = maxX - minimum
-            } else {
-                maxX = minX + minimum
-            }
-        }
-        if maxY - minY < minimum {
-            if self == .topLeft || self == .topRight || self == .top {
-                minY = maxY - minimum
-            } else {
-                maxY = minY + minimum
-            }
-        }
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
-}
-
 /// 就地标注的对象仓库。坐标一律是“选区左上角为原点、y 向下”的 point。
 /// 与 AnnotationDocument 保持同样的撤销语义，但不绑定图片，方便遮罩层实时绘制。
 @MainActor
@@ -94,12 +8,10 @@ final class ImmediateAnnotationModel {
     private(set) var objects: [AnnotationObject] = []
     var selectedID: UUID?
 
-    private var undoStack: [[AnnotationObject]] = []
-    private var redoStack: [[AnnotationObject]] = []
-    private let maxHistory = 60
+    private var history = UndoHistory<[AnnotationObject]>(limit: 60)
 
-    var canUndo: Bool { !undoStack.isEmpty }
-    var canRedo: Bool { !redoStack.isEmpty }
+    var canUndo: Bool { history.canUndo }
+    var canRedo: Bool { history.canRedo }
     var selectedObject: AnnotationObject? {
         guard let selectedID else { return nil }
         return object(id: selectedID)
@@ -116,17 +28,12 @@ final class ImmediateAnnotationModel {
     }
 
     func checkpoint() {
-        undoStack.append(objects)
-        if undoStack.count > maxHistory {
-            undoStack.removeFirst(undoStack.count - maxHistory)
-        }
-        redoStack.removeAll()
+        history.checkpoint(objects)
     }
 
     @discardableResult
     func undo() -> Bool {
-        guard let snapshot = undoStack.popLast() else { return false }
-        redoStack.append(objects)
+        guard let snapshot = history.undo(current: objects) else { return false }
         objects = snapshot
         if let selectedID, !objects.contains(where: { $0.id == selectedID }) {
             self.selectedID = nil
@@ -136,8 +43,7 @@ final class ImmediateAnnotationModel {
 
     @discardableResult
     func redo() -> Bool {
-        guard let snapshot = redoStack.popLast() else { return false }
-        undoStack.append(objects)
+        guard let snapshot = history.redo(current: objects) else { return false }
         objects = snapshot
         if let selectedID, !objects.contains(where: { $0.id == selectedID }) {
             self.selectedID = nil
@@ -176,8 +82,7 @@ final class ImmediateAnnotationModel {
     func reset() {
         objects.removeAll()
         selectedID = nil
-        undoStack.removeAll()
-        redoStack.removeAll()
+        history.removeAll()
     }
 
     func hitTest(_ point: CGPoint) -> AnnotationObject? {
@@ -508,8 +413,8 @@ enum ImmediateAnnotationPainter {
         NSColor.controlAccentColor.setStroke()
         border.stroke()
 
-        for handle in ObjectHandle.allCases {
-            let point = handle.point(in: frame)
+        for handle in AnnotationResizeHandle.allCases {
+            let point = handle.point(in: frame, orientation: .bottomLeftOrigin)
             let rect = CGRect(
                 x: point.x - 3,
                 y: point.y - 3,

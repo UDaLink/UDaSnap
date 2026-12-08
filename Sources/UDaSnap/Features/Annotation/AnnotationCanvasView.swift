@@ -33,19 +33,16 @@ final class InlineAnnotationTextView: NSTextView {
 
 /// 标注画布。内部坐标一律使用原图像素、左上角原点；视图层再按 `zoom` 缩放。
 @MainActor
-final class AnnotationCanvasView: NSView, NSTextViewDelegate {
-
-    enum ResizeHandle: CaseIterable {
-        case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
-    }
+final class AnnotationCanvasView: NSView {
 
     private enum DragMode {
         case none
         case draft
-        case move(index: Int, start: CGPoint, original: AnnotationObject)
-        case resize(index: Int, handle: ResizeHandle, original: AnnotationObject)
+        case object(AnnotationObjectDragSession)
         case crop(start: CGPoint)
     }
+
+    private let draftBuilder = AnnotationDraftBuilder()
 
     var document: AnnotationDocument {
         didSet { needsDisplay = true }
@@ -71,19 +68,18 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     var onCancel: (() -> Void)?
     var onCanvasSizeChange: (() -> Void)?
     var onToolChange: ((AnnotationTool) -> Void)?
-    var isTextEditing: Bool { textEditor != nil }
+    var isTextEditing: Bool { textSession.isEditing }
     var currentCropRect: CGRect? { cropRect }
 
+    private let textSession = AnnotationTextEditingSession()
     private var selectedID: UUID?
     private var draft: AnnotationObject?
     private var draftStart: CGPoint = .zero
     private var dragMode: DragMode = .none
     private var cropRect: CGRect?
-    private var textEditor: InlineAnnotationTextView?
     private var editingTextID: UUID?
     private var pendingTextOrigin: CGPoint?
     private var pendingTextStyle: AnnotationStyle?
-    private var isEndingTextEditing = false
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -244,7 +240,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        if textEditor != nil {
+        if textSession.isEditing {
             commitTextEditing()
         }
         let point = documentPoint(for: event)
@@ -268,7 +264,10 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                 let handle = handle(at: point, for: document.objects[index])
             {
                 document.checkpoint()
-                dragMode = .resize(index: index, handle: handle, original: document.objects[index])
+                dragMode = .object(
+                    AnnotationObjectDragSession(
+                        original: document.objects[index],
+                        operation: .resize(handle: handle)))
                 return
             }
             if let index = document.hitTest(point, tolerance: 4 / zoom) {
@@ -276,7 +275,10 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                 selectedID = object.id
                 onSelectionChange?(object.id)
                 document.checkpoint()
-                dragMode = .move(index: index, start: point, original: object)
+                dragMode = .object(
+                    AnnotationObjectDragSession(
+                        original: object,
+                        operation: .move(start: point)))
                 needsDisplay = true
                 return
             }
@@ -313,14 +315,8 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             onCropChange?(cropRect)
             needsDisplay = true
 
-        case .move(_, let start, let original):
-            let delta = CGVector(dx: point.x - start.x, dy: point.y - start.y)
-            document.replace(original.translated(by: delta))
-            needsDisplay = true
-
-        case .resize(_, let handle, let original):
-            let frame = resizedFrame(original.frame, handle: handle, to: point)
-            document.replace(original.resized(from: original.frame, to: frame))
+        case .object(let drag):
+            document.replace(drag.object(at: point))
             needsDisplay = true
 
         case .draft:
@@ -340,7 +336,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             dragMode = .none
             needsDisplay = true
 
-        case .move, .resize:
+        case .object:
             dragMode = .none
             onDocumentChange?()
 
@@ -365,53 +361,24 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     // MARK: - Draft drawing
 
     private func beginDraft(at point: CGPoint) {
-        let style = self.style
-        let kind: AnnotationKind
-        switch tool {
-        case .rectangle: kind = .rectangle
-        case .ellipse: kind = .ellipse
-        case .arrow: kind = .arrow(start: point, end: point)
-        case .line: kind = .line(start: point, end: point)
-        case .pen: kind = .pen([point])
-        case .highlighter: kind = .highlighter([point])
-        case .mosaic: kind = .mosaic
-        case .blur: kind = .blur
-        case .solid: kind = .solid
-        default: return
-        }
-        draft = AnnotationObject(frame: CGRect(origin: point, size: .zero), kind: kind, style: style)
+        guard
+            let draft = draftBuilder.makeDraft(
+                tool: tool,
+                at: point,
+                style: style)
+        else { return }
+        self.draft = draft
         draftStart = point
         dragMode = .draft
         needsDisplay = true
     }
 
     private func updateDraft(to point: CGPoint) {
-        guard var draft else { return }
-        switch draft.kind {
-        case .rectangle, .ellipse, .mosaic, .blur, .solid:
-            draft.frame = CGRect(
-                x: min(draftStart.x, point.x),
-                y: min(draftStart.y, point.y),
-                width: abs(point.x - draftStart.x),
-                height: abs(point.y - draftStart.y))
-        case .arrow(let start, _):
-            draft.kind = .arrow(start: start, end: point)
-            draft.frame = boundingRect([start, point])
-        case .line(let start, _):
-            draft.kind = .line(start: start, end: point)
-            draft.frame = boundingRect([start, point])
-        case .pen(var points):
-            points.append(point)
-            draft.kind = .pen(points)
-            draft.frame = boundingRect(points)
-        case .highlighter(var points):
-            points.append(point)
-            draft.kind = .highlighter(points)
-            draft.frame = boundingRect(points)
-        case .text, .number:
-            break
-        }
-        self.draft = draft
+        guard let draft else { return }
+        self.draft = draftBuilder.updatedDraft(
+            draft,
+            start: draftStart,
+            to: point)
         needsDisplay = true
     }
 
@@ -421,17 +388,11 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             self.draft = nil
             needsDisplay = true
         }
-        let valid: Bool
-        switch draft.kind {
-        case .rectangle, .ellipse, .mosaic, .blur, .solid:
-            valid = draft.frame.width >= 4 && draft.frame.height >= 4
-        case .arrow(let start, let end), .line(let start, let end):
-            valid = hypot(end.x - start.x, end.y - start.y) >= 4
-        case .pen(let points), .highlighter(let points):
-            valid = points.count >= 2 || draft.frame.width > 1 || draft.frame.height > 1
-        case .text, .number:
-            valid = false
-        }
+        let valid = AnnotationDraftValidator.isValid(
+            draft,
+            minimumShapeSize: 4,
+            penMinimumPoints: 2,
+            allowSinglePointPenWithFrame: true)
         guard valid else { return }
         document.checkpoint()
         document.add(draft)
@@ -440,30 +401,14 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         onDocumentChange?()
     }
 
-    private func boundingRect(_ points: [CGPoint]) -> CGRect {
-        guard let first = points.first else { return .zero }
-        var minX = first.x
-        var maxX = first.x
-        var minY = first.y
-        var maxY = first.y
-        for point in points.dropFirst() {
-            minX = min(minX, point.x)
-            maxX = max(maxX, point.x)
-            minY = min(minY, point.y)
-            maxY = max(maxY, point.y)
-        }
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
-
     private func addNumber(at point: CGPoint) {
         document.checkpoint()
         let diameter = 28 * document.contentScale
         let canvas = document.canvasSize
-        let frame = CGRect(
-            x: min(max(0, point.x - diameter / 2), max(0, canvas.width - diameter)),
-            y: min(max(0, point.y - diameter / 2), max(0, canvas.height - diameter)),
-            width: diameter,
-            height: diameter)
+        let frame = AnnotationDraftGeometry.numberFrame(
+            at: point,
+            diameter: diameter,
+            canvas: canvas)
         let object = AnnotationObject(
             frame: frame,
             kind: .number(document.nextNumber),
@@ -478,6 +423,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     // MARK: - Text
 
     private func beginNewText(at point: CGPoint) {
+        commitTextEditing()
         pendingTextOrigin = point
         pendingTextStyle = style
         editingTextID = nil
@@ -486,6 +432,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
 
     private func beginEditingExistingText(at index: Int) {
         guard document.objects.indices.contains(index) else { return }
+        commitTextEditing()
         let object = document.objects[index]
         guard case .text(let text) = object.kind else { return }
         document.checkpoint()
@@ -499,7 +446,6 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     }
 
     private func showTextEditor(text: String, origin: CGPoint, style: AnnotationStyle) {
-        textEditor?.removeFromSuperview()
         let scale = document.contentScale * zoom
         let font = AnnotationTextMetrics.font(size: style.fontSize * scale)
         let canvasWidth = document.canvasSize.width * zoom
@@ -514,93 +460,37 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         let y = max(0, min(origin.y * zoom - 2, canvasHeight - height - 2))
         let frame = NSRect(x: x, y: y, width: width, height: height)
 
-        let textView = InlineAnnotationTextView(frame: frame)
-        textView.font = font
-        textView.textColor = style.color.nsColor
-        textView.drawsBackground = false
-        textView.isRichText = false
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.maxSize = NSSize(width: width, height: max(32, canvasHeight))
-        textView.textContainerInset = NSSize(width: 3, height: 3)
-        textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.heightTracksTextView = false
-        textView.delegate = self
-        textView.onCommit = { [weak self] in self?.commitTextEditing() }
-        textView.string = text
-        textView.wantsLayer = true
-        textView.layer?.borderWidth = 1
-        textView.layer?.borderColor = NSColor.controlAccentColor.cgColor
-        textView.layer?.cornerRadius = 3
-        addSubview(textView)
-        textEditor = textView
-        window?.makeFirstResponder(textView)
-        DispatchQueue.main.async { [weak self, weak textView] in
-            guard let self, let textView, self.textEditor === textView else { return }
-            self.window?.makeFirstResponder(textView)
-        }
-        textView.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
+        textSession.begin(
+            in: self,
+            configuration: AnnotationTextEditingSession.Configuration(
+                frame: frame,
+                text: text,
+                font: font,
+                textColor: style.color.nsColor,
+                insertionPointColor: nil,
+                drawsBackground: false,
+                backgroundColor: nil,
+                textContainerInset: NSSize(width: 3, height: 3),
+                maxSize: NSSize(width: width, height: max(32, canvasHeight)),
+                isVerticallyResizable: true,
+                usesDelegate: true,
+                autoHeight: true,
+                autoHeightLimit: canvasHeight,
+                refocusAsync: true,
+                onCommit: { [weak self] text in self?.finishTextEditing(text) }
+            ))
         needsDisplay = true
     }
 
-    func textDidEndEditing(_ notification: Notification) {
-        guard !isEndingTextEditing else { return }
-        commitTextEditing()
-    }
-
-    func textDidChange(_ notification: Notification) {
-        guard let textView = textEditor,
-            let layoutManager = textView.layoutManager,
-            let container = textView.textContainer
-        else { return }
-        layoutManager.ensureLayout(for: container)
-        let used = layoutManager.usedRect(for: container)
-        let desired = max(
-            32,
-            min(
-                textView.maxSize.height,
-                used.height + textView.textContainerInset.height * 2 + 2))
-        guard abs(textView.frame.height - desired) > 0.5 else { return }
-        let bottom = min(
-            textView.frame.minY + desired,
-            document.canvasSize.height * zoom)
-        textView.frame.size.height = max(32, bottom - textView.frame.minY)
-        textView.needsDisplay = true
-    }
-
-    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if textView.hasMarkedText() { return false }
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            if let event = NSApp.currentEvent,
-                event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.option)
-                    || event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.shift)
-            {
-                return false
-            }
-            commitTextEditing()
-            return true
-        }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            commitTextEditing()
-            return true
-        }
-        return false
-    }
-
     func commitTextEditing() {
-        guard let textView = textEditor, !isEndingTextEditing else { return }
-        isEndingTextEditing = true
-        defer { isEndingTextEditing = false }
+        textSession.commit()
+    }
 
-        let text = textView.string
+    private func finishTextEditing(_ text: String) {
         let style = pendingTextStyle ?? self.style
         let origin = pendingTextOrigin ?? CGPoint(x: 0, y: 0)
         let editingID = editingTextID
-        textEditor = nil
         editingTextID = nil
-        textView.onCommit = nil
-        textView.removeFromSuperview()
 
         let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if isBlank {
@@ -612,7 +502,6 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             }
             pendingTextOrigin = nil
             pendingTextStyle = nil
-            window?.makeFirstResponder(self)
             needsDisplay = true
             return
         }
@@ -623,9 +512,10 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             contentScale: document.contentScale)
         let canvas = document.canvasSize
         let frame = CGRect(
-            origin: CGPoint(
-                x: min(max(0, origin.x), max(0, canvas.width - size.width)),
-                y: min(max(0, origin.y), max(0, canvas.height - size.height))),
+            origin: AnnotationTextPlacement.clampedOrigin(
+                origin,
+                size: size,
+                in: canvas),
             size: size)
         if let editingID, let index = document.objects.firstIndex(where: { $0.id == editingID }) {
             var object = document.objects[index]
@@ -644,72 +534,22 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         }
         pendingTextOrigin = nil
         pendingTextStyle = nil
-        textView.string = ""
-        window?.makeFirstResponder(self)
         onDocumentChange?()
         needsDisplay = true
     }
 
     // MARK: - Selection geometry
 
-    private func handle(at point: CGPoint, for object: AnnotationObject) -> ResizeHandle? {
+    private func handle(at point: CGPoint, for object: AnnotationObject) -> AnnotationResizeHandle? {
         let frame = object.frame.standardized
         let tolerance = 7 / max(zoom, 0.01)
-        let candidates: [(ResizeHandle, CGPoint)] = [
-            (.topLeft, CGPoint(x: frame.minX, y: frame.minY)),
-            (.top, CGPoint(x: frame.midX, y: frame.minY)),
-            (.topRight, CGPoint(x: frame.maxX, y: frame.minY)),
-            (.right, CGPoint(x: frame.maxX, y: frame.midY)),
-            (.bottomRight, CGPoint(x: frame.maxX, y: frame.maxY)),
-            (.bottom, CGPoint(x: frame.midX, y: frame.maxY)),
-            (.bottomLeft, CGPoint(x: frame.minX, y: frame.maxY)),
-            (.left, CGPoint(x: frame.minX, y: frame.midY)),
-        ]
-        return candidates.first {
-            abs(point.x - $0.1.x) <= tolerance && abs(point.y - $0.1.y) <= tolerance
-        }?.0
-    }
-
-    private func resizedFrame(_ frame: CGRect, handle: ResizeHandle, to point: CGPoint) -> CGRect {
-        let original = frame.standardized
-        var minX = original.minX
-        var maxX = original.maxX
-        var minY = original.minY
-        var maxY = original.maxY
-        switch handle {
-        case .topLeft:
-            minX = point.x
-            minY = point.y
-        case .top: minY = point.y
-        case .topRight:
-            maxX = point.x
-            minY = point.y
-        case .right: maxX = point.x
-        case .bottomRight:
-            maxX = point.x
-            maxY = point.y
-        case .bottom: maxY = point.y
-        case .bottomLeft:
-            minX = point.x
-            maxY = point.y
-        case .left: minX = point.x
+        return AnnotationResizeHandle.allCases.first {
+            $0.hitTest(
+                point,
+                in: frame,
+                tolerance: tolerance,
+                orientation: .topLeftOrigin)
         }
-        let minimum: CGFloat = 6
-        if maxX - minX < minimum {
-            if handle == .topLeft || handle == .bottomLeft || handle == .left {
-                minX = maxX - minimum
-            } else {
-                maxX = minX + minimum
-            }
-        }
-        if maxY - minY < minimum {
-            if handle == .topLeft || handle == .topRight || handle == .top {
-                minY = maxY - minimum
-            } else {
-                maxY = minY + minimum
-            }
-        }
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     // MARK: - Keyboard

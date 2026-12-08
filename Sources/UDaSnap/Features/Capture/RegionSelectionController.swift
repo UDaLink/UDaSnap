@@ -207,38 +207,18 @@ final class RegionSelectionController: NSObject {
             return
         }
 
-        let savedResult = ScreenshotStorage.saveAndCopy(image)
-        let clipboardFingerprint = savedResult.clipboardFingerprint
-        let saved = savedResult.url
-        let size = "\(window.contentPixelWidth) × \(window.contentPixelHeight)"
-
-        if saved != nil {
-            HUDController.shared.show(
-                title: "已保存",
-                detail: "\(window.appName)・\(size)",
-                at: NSEvent.mouseLocation,
-                success: true
-            )
-            ScreenshotThumbnailCenter.shared.show(
-                ScreenshotThumbnailItem(
-                    image: image,
-                    savedURL: saved,
-                    clipboardFingerprint: clipboardFingerprint,
-                    screen: screen,
-                    contentScale: pixelScale,
-                    pinOrigin: window.bounds.origin,
-                    createdAt: Date()
-                ))
-            onSaved?(true)
-        } else {
-            HUDController.shared.show(
-                title: "保存失败",
-                detail: "检查 ~/Pictures/UDaSnap 的写入权限",
-                at: NSEvent.mouseLocation,
-                success: false
-            )
-            onSaved?(false)
-        }
+        let output = ScreenshotOutput.write(image)
+        ScreenshotDelivery.report(
+            output,
+            messages: .init(
+                successTitle: "已保存",
+                successDetail:
+                    "\(window.appName)・\(window.contentPixelWidth) × \(window.contentPixelHeight)"),
+            thumbnail: .init(
+                screen: screen,
+                contentScale: pixelScale,
+                pinOrigin: window.bounds.origin),
+            onSaved: onSaved)
     }
 
     private func finish(rect: CGRect, screen: NSScreen, image: CGImage, mode: CaptureMode) {
@@ -489,16 +469,14 @@ final class RegionSelectionController: NSObject {
 
     /// 和现有“立即贴图”一致：复制、落盘，再以选区全局原点生成贴图。
     private func commitPin(image: CGImage, rect: CGRect, screen: NSScreen, displaySize: NSSize? = nil) {
-        let savedResult = ScreenshotStorage.saveAndCopy(image)
-        let clipboardFingerprint = savedResult.clipboardFingerprint
-        let saved = savedResult.url
+        let output = ScreenshotOutput.write(image)
         let globalOrigin = CGPoint(
             x: screen.frame.minX + rect.minX,
             y: screen.frame.minY + rect.minY)
         let pin = PinWindowController(
             image: image,
-            savedURL: saved,
-            clipboardFingerprint: clipboardFingerprint,
+            savedURL: output.savedURL,
+            clipboardFingerprint: output.clipboardFingerprint,
             origin: globalOrigin,
             onScreen: screen,
             displaySize: displaySize)
@@ -507,34 +485,21 @@ final class RegionSelectionController: NSObject {
 
     /// 和现有“框选截图”一致：复制、落盘、HUD 与右下角缩略图。
     private func commitSave(image: CGImage, rect: CGRect, screen: NSScreen) {
-        let savedResult = ScreenshotStorage.saveAndCopy(image)
-        let clipboardFingerprint = savedResult.clipboardFingerprint
-        let saved = savedResult.url
-        if saved != nil {
-            let size = "\(image.width) × \(image.height)"
-            HUDController.shared.show(
-                title: "已保存", detail: size, at: NSEvent.mouseLocation, success: true)
-            let pixelScale = CGFloat(image.width) / max(rect.width, 1)
-            let origin = CGPoint(
-                x: screen.frame.minX + rect.minX,
-                y: screen.frame.minY + rect.minY)
-            ScreenshotThumbnailCenter.shared.show(
-                ScreenshotThumbnailItem(
-                    image: image,
-                    savedURL: saved,
-                    clipboardFingerprint: clipboardFingerprint,
-                    screen: screen,
-                    contentScale: pixelScale,
-                    pinOrigin: origin,
-                    createdAt: Date()
-                ))
-            onSaved?(true)
-        } else {
-            HUDController.shared.show(
-                title: "保存失败", detail: "检查 ~/Pictures/UDaSnap 的写入权限",
-                at: NSEvent.mouseLocation, success: false)
-            onSaved?(false)
-        }
+        let output = ScreenshotOutput.write(image)
+        let pixelScale = CGFloat(image.width) / max(rect.width, 1)
+        let origin = CGPoint(
+            x: screen.frame.minX + rect.minX,
+            y: screen.frame.minY + rect.minY)
+        ScreenshotDelivery.report(
+            output,
+            messages: .init(
+                successTitle: "已保存",
+                successDetail: "\(image.width) × \(image.height)"),
+            thumbnail: .init(
+                screen: screen,
+                contentScale: pixelScale,
+                pinOrigin: origin),
+            onSaved: onSaved)
     }
 
     private func startScrollCapture(initialImage: CGImage, rect: CGRect, screen: NSScreen) {
@@ -630,13 +595,12 @@ final class SelectionView: NSView {
     private enum DragMode: Equatable {
         case newSelection
         case move
-        case resize(Handle)
+        case resize(AnnotationResizeHandle)
     }
 
     private enum ObjectDrag {
-        case draw(tool: AnnotationTool, start: CGPoint)
-        case move(id: UUID, start: CGPoint, original: AnnotationObject)
-        case resize(id: UUID, handle: ObjectHandle, original: AnnotationObject)
+        case draw(start: CGPoint, penPadding: CGFloat)
+        case object(AnnotationObjectDragSession)
     }
 
     private let image: CGImage
@@ -661,7 +625,7 @@ final class SelectionView: NSView {
     private var objectDrag: ObjectDrag?
     private var objectDragCheckpointed = false
     private var selectionResizeObjects: [AnnotationObject] = []
-    private var textEditor: InlineAnnotationTextView?
+    private let textSession = AnnotationTextEditingSession()
     private var textAnchor: CGPoint?
     private var textStyle: AnnotationStyle?
 
@@ -783,7 +747,9 @@ final class SelectionView: NSView {
         ctx.setLineWidth(1)
         ctx.stroke(selection)
 
-        for point in Handle.allCases.map({ $0.point(in: selection) }) {
+        for point in AnnotationResizeHandle.allCases.map({
+            $0.point(in: selection, orientation: .bottomLeftOrigin)
+        }) {
             let r = CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)
             ctx.setFillColor(NSColor.white.cgColor)
             ctx.fill(r)
@@ -886,7 +852,7 @@ final class SelectionView: NSView {
             let selected = annotationModel.selectedObject,
             let objectHandle = objectHandle(at: p, for: selected)
         {
-            beginObjectResize(selected, handle: objectHandle, at: p)
+            beginObjectResize(selected, handle: objectHandle)
             return
         }
 
@@ -895,7 +861,6 @@ final class SelectionView: NSView {
             beginObjectMove(object, at: p)
             return
         }
-
         if let tool = annotationTool, selection.contains(p) {
             beginAnnotation(tool: tool, at: p)
             return
@@ -1149,7 +1114,7 @@ final class SelectionView: NSView {
         needsDisplay = true
     }
 
-    private func beginSelectionResize(handle: Handle, at point: CGPoint) {
+    private func beginSelectionResize(handle: AnnotationResizeHandle, at point: CGPoint) {
         selectionResizeObjects = annotationModel.objects
         dragMode = .resize(handle)
         initialRect = selection
@@ -1360,39 +1325,46 @@ final class SelectionView: NSView {
         needsDisplay = true
     }
 
-    private func handle(at point: CGPoint) -> Handle? {
-        Handle.allCases.first { handle in
-            let center = handle.point(in: selection)
-            return CGRect(x: center.x - 7, y: center.y - 7, width: 14, height: 14).contains(point)
+    private func handle(at point: CGPoint) -> AnnotationResizeHandle? {
+        AnnotationResizeHandle.allCases.first {
+            $0.hitTest(
+                point,
+                in: selection,
+                tolerance: 7,
+                orientation: .bottomLeftOrigin)
         }
     }
 
-    private func resized(_ rect: CGRect, handle: Handle, to point: CGPoint) -> CGRect {
+    private func resized(
+        _ rect: CGRect,
+        handle: AnnotationResizeHandle,
+        to point: CGPoint
+    ) -> CGRect {
         var minX = rect.minX
         var maxX = rect.maxX
         var minY = rect.minY
         var maxY = rect.maxY
 
         switch handle {
-        case .nw:
+        case .topLeft:
             minX = point.x
             maxY = point.y
-        case .n:
+        case .top:
             maxY = point.y
-        case .ne:
+        case .topRight:
             maxX = point.x
             maxY = point.y
-        case .e:
+        case .right:
             maxX = point.x
-        case .se:
+        case .bottomRight:
             maxX = point.x
             minY = point.y
-        case .s:
+        case .bottom:
             minY = point.y
-        case .sw:
+        case .bottomLeft:
             minX = point.x
             minY = point.y
-        case .w:
+        case .left:
             minX = point.x
         }
 
@@ -1517,9 +1489,10 @@ final class SelectionView: NSView {
             annotationModel.replace(object)
             refreshActionBarState()
         }
-        if let editor = textEditor {
-            editor.font = AnnotationTextMetrics.font(size: style.fontSize)
-            editor.textColor = style.color.nsColor
+        if textSession.isEditing {
+            textSession.updateAppearance(
+                font: AnnotationTextMetrics.font(size: style.fontSize),
+                textColor: style.color.nsColor)
         }
         needsDisplay = true
     }
@@ -1539,19 +1512,19 @@ final class SelectionView: NSView {
         case .number:
             addNumber(at: local)
         default:
-            let frame: CGRect
-            switch tool {
-            case .pen, .highlighter:
-                frame = CGRect(x: local.x, y: local.y, width: 1, height: 1)
-            default:
-                frame = CGRect(origin: local, size: .zero)
-            }
-            let draft = AnnotationObject(
-                frame: frame,
-                kind: kind(for: tool, start: local, end: local, points: [local]),
-                style: annotationStyle)
+            let penPadding = max(2, annotationStyle.lineWidth)
+            let builder = AnnotationDraftBuilder(
+                penPadding: penPadding,
+                minimumPenSize: 1,
+                initialPenSize: 1)
+            guard
+                let draft = builder.makeDraft(
+                    tool: tool,
+                    at: local,
+                    style: annotationStyle)
+            else { return }
             annotationDraft = draft
-            objectDrag = .draw(tool: tool, start: local)
+            objectDrag = .draw(start: local, penPadding: penPadding)
             objectDragCheckpointed = false
             needsDisplay = true
         }
@@ -1560,45 +1533,23 @@ final class SelectionView: NSView {
     private func updateObjectDrag(_ drag: ObjectDrag, to point: CGPoint) {
         let local = clampedLocalPoint(point)
         switch drag {
-        case .draw(let tool, let start):
-            guard var draft = annotationDraft else { return }
-            switch tool {
-            case .rectangle, .ellipse, .mosaic, .blur, .solid:
-                draft.frame = CGRect(
-                    x: min(start.x, local.x), y: min(start.y, local.y),
-                    width: abs(local.x - start.x), height: abs(local.y - start.y))
-            case .arrow, .line:
-                draft.kind =
-                    tool == .arrow
-                    ? .arrow(start: start, end: local)
-                    : .line(start: start, end: local)
-                draft.frame = CGRect(
-                    x: min(start.x, local.x), y: min(start.y, local.y),
-                    width: abs(local.x - start.x), height: abs(local.y - start.y))
-            case .pen, .highlighter:
-                let points = penPoints(for: draft, adding: local)
-                draft.kind = tool == .pen ? .pen(points) : .highlighter(points)
-                draft.frame = freehandFrame(points, padding: max(2, draft.style.lineWidth))
-            default:
-                break
-            }
-            annotationDraft = draft
+        case .draw(let start, let penPadding):
+            guard let draft = annotationDraft else { return }
+            let builder = AnnotationDraftBuilder(
+                penPadding: penPadding,
+                minimumPenSize: 1,
+                initialPenSize: 1)
+            annotationDraft = builder.updatedDraft(
+                draft,
+                start: start,
+                to: local)
 
-        case .move(_, let start, let original):
+        case .object(let session):
             if !objectDragCheckpointed {
                 annotationModel.checkpoint()
                 objectDragCheckpointed = true
             }
-            let delta = CGVector(dx: local.x - start.x, dy: local.y - start.y)
-            annotationModel.replace(original.translated(by: delta))
-
-        case .resize(_, let handle, let original):
-            if !objectDragCheckpointed {
-                annotationModel.checkpoint()
-                objectDragCheckpointed = true
-            }
-            let newFrame = handle.resizedFrame(original.frame, to: local)
-            annotationModel.replace(original.resized(from: original.frame, to: newFrame))
+            annotationModel.replace(session.object(at: local))
         }
     }
 
@@ -1613,79 +1564,25 @@ final class SelectionView: NSView {
             annotationModel.add(draft)
             annotationModel.selectedID = nil
             annotationDraft = nil
-        case .move, .resize:
+        case .object:
             break
         }
     }
 
-    private func kind(
-        for tool: AnnotationTool,
-        start: CGPoint,
-        end: CGPoint,
-        points: [CGPoint]
-    ) -> AnnotationKind {
-        switch tool {
-        case .rectangle: return .rectangle
-        case .ellipse: return .ellipse
-        case .arrow: return .arrow(start: start, end: end)
-        case .line: return .line(start: start, end: end)
-        case .pen: return .pen(points)
-        case .highlighter: return .highlighter(points)
-        case .mosaic: return .mosaic
-        case .blur: return .blur
-        case .solid: return .solid
-        default: return .rectangle
-        }
-    }
-
-    private func penPoints(for draft: AnnotationObject, adding point: CGPoint) -> [CGPoint] {
-        switch draft.kind {
-        case .pen(let points): return points + [point]
-        case .highlighter(let points): return points + [point]
-        default: return [point]
-        }
-    }
-
-    private func freehandFrame(_ points: [CGPoint], padding: CGFloat) -> CGRect {
-        guard let first = points.first else { return .zero }
-        var minX = first.x
-        var maxX = first.x
-        var minY = first.y
-        var maxY = first.y
-        for point in points.dropFirst() {
-            minX = min(minX, point.x)
-            maxX = max(maxX, point.x)
-            minY = min(minY, point.y)
-            maxY = max(maxY, point.y)
-        }
-        return CGRect(
-            x: minX - padding, y: minY - padding,
-            width: max(1, maxX - minX) + padding * 2,
-            height: max(1, maxY - minY) + padding * 2)
-    }
-
     private func isValid(_ draft: AnnotationObject) -> Bool {
-        switch draft.kind {
-        case .rectangle, .ellipse, .mosaic, .blur, .solid:
-            return draft.frame.width >= 3 && draft.frame.height >= 3
-        case .arrow(let start, let end), .line(let start, let end):
-            return hypot(end.x - start.x, end.y - start.y) >= 4
-        case .pen(let points), .highlighter(let points):
-            return points.count >= 2
-        case .text(let text):
-            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .number:
-            return true
-        }
+        AnnotationDraftValidator.isValid(
+            draft,
+            minimumShapeSize: 3,
+            penMinimumPoints: 2,
+            allowSinglePointPenWithFrame: false)
     }
 
     private func addNumber(at point: CGPoint) {
         let diameter = min(28, min(selection.width, selection.height))
-        let frame = CGRect(
-            x: min(max(0, point.x - diameter / 2), max(0, selection.width - diameter)),
-            y: min(max(0, point.y - diameter / 2), max(0, selection.height - diameter)),
-            width: diameter,
-            height: diameter)
+        let frame = AnnotationDraftGeometry.numberFrame(
+            at: point,
+            diameter: diameter,
+            canvas: selection.size)
         let object = AnnotationObject(
             frame: frame,
             kind: .number(annotationModel.nextNumber),
@@ -1713,44 +1610,39 @@ final class SelectionView: NSView {
                 selection.maxY - point.y - height,
                 max(selection.minY, selection.maxY - height - 2)))
 
-        let editor = InlineAnnotationTextView(
-            frame: NSRect(origin: origin, size: NSSize(width: width, height: height)))
-        editor.font = AnnotationTextMetrics.font(size: style.fontSize)
-        editor.textColor = style.color.nsColor
-        editor.insertionPointColor = style.color.nsColor
-        editor.drawsBackground = true
-        editor.backgroundColor = NSColor.white.withAlphaComponent(0.94)
-        editor.isRichText = false
-        editor.isHorizontallyResizable = false
-        editor.isVerticallyResizable = false
-        editor.textContainerInset = NSSize(width: 5, height: 4)
-        editor.textContainer?.lineFragmentPadding = 0
-        editor.textContainer?.widthTracksTextView = true
-        editor.wantsLayer = true
-        editor.layer?.borderWidth = 1
-        editor.layer?.borderColor = NSColor.controlAccentColor.cgColor
-        editor.layer?.cornerRadius = 3
-        editor.onCommit = { [weak self] in
-            self?.commitTextEditing()
-        }
-        textEditor = editor
         textAnchor = point
         textStyle = style
-        addSubview(editor)
-        window?.makeFirstResponder(editor)
+        textSession.begin(
+            in: self,
+            configuration: AnnotationTextEditingSession.Configuration(
+                frame: NSRect(origin: origin, size: NSSize(width: width, height: height)),
+                text: "",
+                font: AnnotationTextMetrics.font(size: style.fontSize),
+                textColor: style.color.nsColor,
+                insertionPointColor: style.color.nsColor,
+                drawsBackground: true,
+                backgroundColor: NSColor.white.withAlphaComponent(0.94),
+                textContainerInset: NSSize(width: 5, height: 4),
+                maxSize: NSSize(width: width, height: height),
+                isVerticallyResizable: false,
+                usesDelegate: false,
+                autoHeight: false,
+                autoHeightLimit: 0,
+                refocusAsync: false,
+                onCommit: { [weak self] text in self?.finishTextEditing(text) }
+            ))
         needsDisplay = true
     }
 
     private func commitTextEditing() {
-        guard let editor = textEditor else { return }
-        let text = editor.string
+        textSession.commit()
+    }
+
+    private func finishTextEditing(_ text: String) {
         let anchor = textAnchor ?? .zero
         let style = textStyle ?? annotationStyle
-        textEditor = nil
         textAnchor = nil
         textStyle = nil
-        editor.removeFromSuperview()
-        window?.makeFirstResponder(self)
 
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             needsDisplay = true
@@ -1760,13 +1652,10 @@ final class SelectionView: NSView {
         let maxWidth = max(40, selection.width - anchor.x)
         let size = AnnotationTextMetrics.size(
             for: text, style: style, contentScale: 1, maxWidth: maxWidth)
-        var origin = anchor
-        if origin.x + size.width > selection.width {
-            origin.x = max(0, selection.width - size.width)
-        }
-        if origin.y + size.height > selection.height {
-            origin.y = max(0, selection.height - size.height)
-        }
+        let origin = AnnotationTextPlacement.clampedOrigin(
+            anchor,
+            size: size,
+            in: selection.size)
         let object = AnnotationObject(
             frame: CGRect(origin: origin, size: size),
             kind: .text(text),
@@ -1778,25 +1667,34 @@ final class SelectionView: NSView {
         needsDisplay = true
     }
 
-    private func objectHandle(at point: CGPoint, for object: AnnotationObject) -> ObjectHandle? {
+    private func objectHandle(at point: CGPoint, for object: AnnotationObject) -> AnnotationResizeHandle? {
         let frame = ImmediateAnnotationPainter.viewRect(object.frame.standardized, in: selection)
-        for handle in ObjectHandle.allCases {
-            let center = handle.point(in: frame)
-            if CGRect(x: center.x - 7, y: center.y - 7, width: 14, height: 14).contains(point) {
-                return handle
-            }
+        return AnnotationResizeHandle.allCases.first {
+            $0.hitTest(
+                point,
+                in: frame,
+                tolerance: 7,
+                orientation: .bottomLeftOrigin)
         }
-        return nil
     }
 
     private func beginObjectMove(_ object: AnnotationObject, at point: CGPoint) {
-        objectDrag = .move(id: object.id, start: localPoint(point), original: object)
+        objectDrag = .object(
+            AnnotationObjectDragSession(
+                original: object,
+                operation: .move(start: localPoint(point))))
         objectDragCheckpointed = false
         NSCursor.closedHand.set()
     }
 
-    private func beginObjectResize(_ object: AnnotationObject, handle: ObjectHandle, at point: CGPoint) {
-        objectDrag = .resize(id: object.id, handle: handle, original: object)
+    private func beginObjectResize(
+        _ object: AnnotationObject,
+        handle: AnnotationResizeHandle
+    ) {
+        objectDrag = .object(
+            AnnotationObjectDragSession(
+                original: object,
+                operation: .resize(handle: handle)))
         objectDragCheckpointed = false
         handle.cursor.set()
     }
@@ -1848,45 +1746,6 @@ final class SelectionView: NSView {
         case "b": return .blur
         case "s": return .solid
         default: return nil
-        }
-    }
-}
-
-/// 选区与贴图缩放共用的 8 热区定义。
-enum Handle: CaseIterable, Equatable {
-    case nw, n, ne, e, se, s, sw, w
-
-    func point(in rect: CGRect) -> CGPoint {
-        switch self {
-        case .nw: return CGPoint(x: rect.minX, y: rect.maxY)
-        case .n: return CGPoint(x: rect.midX, y: rect.maxY)
-        case .ne: return CGPoint(x: rect.maxX, y: rect.maxY)
-        case .e: return CGPoint(x: rect.maxX, y: rect.midY)
-        case .se: return CGPoint(x: rect.maxX, y: rect.minY)
-        case .s: return CGPoint(x: rect.midX, y: rect.minY)
-        case .sw: return CGPoint(x: rect.minX, y: rect.minY)
-        case .w: return CGPoint(x: rect.minX, y: rect.midY)
-        }
-    }
-
-    var cursor: NSCursor {
-        switch self {
-        case .n, .s: return .resizeUpDown
-        case .e, .w: return .resizeLeftRight
-        case .nw, .se:
-            return NSCursor(
-                image: NSImage(
-                    systemSymbolName: "arrow.up.left.and.arrow.down.right",
-                    variableValue: 1.0,
-                    accessibilityDescription: nil) ?? NSImage(),
-                hotSpot: NSPoint(x: 8, y: 8))
-        case .ne, .sw:
-            return NSCursor(
-                image: NSImage(
-                    systemSymbolName: "arrow.up.right.and.arrow.down.left",
-                    variableValue: 1.0,
-                    accessibilityDescription: nil) ?? NSImage(),
-                hotSpot: NSPoint(x: 8, y: 8))
         }
     }
 }

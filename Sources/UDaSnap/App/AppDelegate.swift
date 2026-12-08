@@ -434,40 +434,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
 
-            let savedResult = ScreenshotStorage.saveAndCopy(image)
-            let clipboardFingerprint = savedResult.clipboardFingerprint
-            let saved = savedResult.url
-            let size = "\(image.width) × \(image.height)"
-
-            if saved != nil {
-                HUDController.shared.show(
-                    title: "已保存",
-                    detail: "全屏・\(size)",
-                    at: NSEvent.mouseLocation,
-                    success: true
-                )
-                menuBar?.flash()
-                let pinOrigin = CGPoint(
-                    x: screen.visibleFrame.minX + 20,
-                    y: screen.visibleFrame.minY + 20)
-                ScreenshotThumbnailCenter.shared.show(
-                    ScreenshotThumbnailItem(
-                        image: image,
-                        savedURL: saved,
-                        clipboardFingerprint: clipboardFingerprint,
-                        screen: screen,
-                        contentScale: screen.backingScaleFactor,
-                        pinOrigin: pinOrigin,
-                        createdAt: Date()
-                    ))
-            } else {
-                HUDController.shared.show(
-                    title: "保存失败",
-                    detail: "检查 ~/Pictures/UDaSnap 的写入权限",
-                    at: NSEvent.mouseLocation,
-                    success: false
-                )
-            }
+            let output = ScreenshotOutput.write(image)
+            let pinOrigin = CGPoint(
+                x: screen.visibleFrame.minX + 20,
+                y: screen.visibleFrame.minY + 20)
+            ScreenshotDelivery.report(
+                output,
+                messages: .init(
+                    successTitle: "已保存",
+                    successDetail: "全屏・\(image.width) × \(image.height)"),
+                thumbnail: .init(
+                    screen: screen,
+                    contentScale: screen.backingScaleFactor,
+                    pinOrigin: pinOrigin),
+                onSuccess: { [weak menuBar] in menuBar?.flash() })
         }
         fullScreenCaptureWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)

@@ -458,27 +458,15 @@ private final class ScrollSession {
             return
         }
 
-        let savedResult = ScreenshotStorage.saveAndCopy(stitched, suffix: "-scroll")
-        let saved = savedResult.url
-        let size = "\(stitched.width) × \(stitched.height)"
-
-        if let saved {
-            HUDController.shared.show(
-                title: "已保存",
-                detail: "\(targetName ?? "滚动截图")・\(size)",
-                at: NSEvent.mouseLocation,
-                success: true
-            )
-            onSaved?(true)
+        let output = ScreenshotOutput.write(stitched, suffix: "-scroll")
+        ScreenshotDelivery.report(
+            output,
+            messages: .init(
+                successTitle: "已保存",
+                successDetail: "\(targetName ?? "滚动截图")・\(stitched.width) × \(stitched.height)"),
+            onSaved: onSaved)
+        if let saved = output.savedURL {
             ScrollPreviewWindowController.shared.show(image: stitched, fileURL: saved)
-        } else {
-            HUDController.shared.show(
-                title: "保存失败",
-                detail: "检查 ~/Pictures/UDaSnap 的写入权限",
-                at: NSEvent.mouseLocation,
-                success: false
-            )
-            onSaved?(false)
         }
         onFinished?()
     }
